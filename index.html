@@ -205,7 +205,7 @@
           <h2>計測係ログイン</h2>
           <div class="login-tabs" role="tablist">
             <button class="login-tab active" data-login-tab="official">運営計測係</button>
-            <button class="login-tab" data-login-tab="team">チーム計測係</button>
+            <button class="login-tab" data-login-tab="team">チーム</button>
           </div>
 
           <div id="officialLoginPane" class="login-pane active">
@@ -217,10 +217,10 @@
           </div>
 
           <div id="teamLoginPane" class="login-pane">
-            <p>各チーム1名の参考計測用です。運営側の記録が正式記録です。</p>
+            <p>チーム名・走順・出走回数の登録に使用します。本部承認後は、必要に応じてチーム参考計測も利用できます。</p>
             <label>チーム番号<input id="teamLoginNo" inputmode="numeric" placeholder="例：1" /></label>
             <label>チーム用アクセスコード<input id="teamLoginCode" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]*" placeholder="4桁コード" /></label>
-            <button class="primary-btn orange full" id="teamEnterBtn">チーム計測画面へ</button>
+            <button class="primary-btn orange full" id="teamEnterBtn">チーム画面へ</button>
             <p class="hint">新規発行コードは4桁です。移行直後の旧6桁コードも、4桁へ再発行するまでは利用できます。</p>
           </div>
         </div>
@@ -233,6 +233,7 @@
           <button type="button" class="admin-category-tab" data-admin-tab="settings">大会設定</button>
           <button type="button" class="admin-category-tab" data-admin-tab="notices">お知らせ</button>
           <button type="button" class="admin-category-tab" data-admin-tab="entries">申込・参加者</button>
+          <button type="button" class="admin-category-tab" data-admin-tab="dayprep">当日・出走準備</button>
           <button type="button" class="admin-category-tab" data-admin-tab="results">結果・表彰</button>
           <button type="button" class="admin-category-tab" data-admin-tab="timing">計測管理</button>
           <button type="button" class="admin-category-tab" data-admin-tab="data">データ管理</button>
@@ -260,7 +261,7 @@
           </article>
 
           <article class="panel wide event-manager-panel admin-tab-panel" data-admin-category="settings">
-            <div class="panel-heading"><h2>年度別大会管理</h2><span class="mini-badge online">v1.0.15</span></div>
+            <div class="panel-heading"><h2>年度別大会管理</h2><span class="mini-badge online">v1.1.0</span></div>
             <p class="hint">現在大会は1つだけ運用します。新しい大会を作成すると、現在大会は過去大会として自動保存されます。申込者・チーム・計測記録は新大会へ引き継ぎません。</p>
             <div id="currentEventSummary" class="current-event-summary"></div>
             <div class="new-event-box">
@@ -298,6 +299,7 @@
               <label>会場<input id="settingVenue" /></label>
               <label>区間数<input id="settingLegCount" type="number" min="1" max="30" inputmode="numeric" value="15" /></label>
               <label>事務局連絡先<input id="settingContact" /></label>
+              <label>集合時刻<input id="settingAssemblyTime" type="time" /></label>
             </div>
             <p class="hint">区間数は1〜30で設定できます。減らしても既存の区間データは削除せず保持します。</p>
             <div class="leg-distance-settings">
@@ -345,7 +347,7 @@
           </article>
 
           <article class="panel wide certificate-admin-panel admin-tab-panel" data-admin-category="results">
-            <div class="panel-heading"><h2>表彰状・記録証テンプレート</h2><span class="mini-badge online">v1.0.15</span></div>
+            <div class="panel-heading"><h2>表彰状・記録証テンプレート</h2><span class="mini-badge online">v1.1.0</span></div>
             <p class="hint">標準テンプレートをそのまま使用できます。必要に応じてPNGをダウンロードし、Canva・PowerPoint等で編集してから背景画像としてアップロードしてください。完成した証書画像は保存せず、出力時に文字を重ねてPDF化します。</p>
             <div class="certificate-meta-grid">
               <label>主催名<input id="certificateOrganizerName" placeholder="例：大豊学園PTA" /></label>
@@ -454,6 +456,37 @@
             <button class="primary-btn" id="commitCsvBtn" disabled>チームデータとして登録</button>
           </article>
 
+          <article class="panel wide dayprep-panel admin-tab-panel" data-admin-category="dayprep">
+            <div class="panel-heading"><div><h2>① 事前参加者名簿</h2><p class="hint">チーム分け前の参加者を登録します。氏名・性別・表彰区分だけで登録できます。各参加者には内部IDを付けるため、同姓同名や複数区間出走にも対応できます。</p></div><span class="mini-badge" id="participantRosterCount">0人</span></div>
+            <div class="participant-roster-tools">
+              <input id="participantNameInput" placeholder="氏名" maxlength="60" />
+              <select id="participantSexInput"><option value="">性別 未設定</option><option>男</option><option>女</option><option>回答しない</option></select>
+              <select id="participantGroupInput"><option value="">区分 未設定</option><option>未就学</option><option>小学生</option><option>中学生</option><option>高校生</option><option>一般（～29歳）</option><option>一般（30歳～）</option></select>
+              <button class="primary-btn" id="addParticipantBtn" type="button">参加者を追加</button>
+            </div>
+            <div class="action-row wrap dayprep-actions">
+              <button class="secondary-btn" id="downloadParticipantCsvBtn" type="button">参加者CSVテンプレート</button>
+              <label class="file-btn">参加者CSVを読み込む<input type="file" id="participantCsvInput" accept=".csv,text/csv" hidden /></label>
+              <button class="secondary-btn" id="exportParticipantCsvBtn" type="button">参加者名簿をCSV保存</button>
+            </div>
+            <div id="participantRosterList" class="table-wrap"></div>
+          </article>
+
+          <article class="panel wide dayprep-panel admin-tab-panel" data-admin-category="dayprep">
+            <div class="panel-heading"><div><h2>② 本部でチーム編成</h2><p class="hint">紙などでくじ引きした結果を入力します。本部は参加者をチーム番号へ振り分けるだけです。チーム名・走順・出走回数は各チームが自分の端末から登録します。</p></div><span class="mini-badge" id="teamFormationBadge">未編成</span></div>
+            <div class="team-shell-tools">
+              <label>チーム数<input id="teamShellCount" type="number" min="1" max="30" value="6" inputmode="numeric" /></label>
+              <button class="primary-btn" id="createTeamShellsBtn" type="button">チーム枠・アクセスコードを作成</button>
+            </div>
+            <div id="teamFormationList" class="team-formation-list"></div>
+          </article>
+
+          <article class="panel wide dayprep-panel admin-tab-panel" data-admin-category="dayprep">
+            <div class="panel-heading"><div><h2>③ 出走準備・本部承認</h2><p class="hint">各チームがチーム名と全区間の走順を入力して「提出」すると、ここに表示されます。本部が確認して承認すると「出走準備完了」となり、計測係画面の対象になります。</p></div><button class="secondary-btn" id="printParticipantFlowBtn" type="button">参加者向け大会フロー A4</button></div>
+            <div class="readiness-legend"><span>編成済</span><span>入力中</span><span>提出済</span><span class="ready">出走準備完了</span></div>
+            <div id="teamSetupStatusList" class="table-wrap"></div>
+          </article>
+
           <article class="panel wide admin-tab-panel" data-admin-category="notices">
             <div class="panel-heading"><h2>お知らせ掲示板</h2><span class="mini-badge live">LIVE</span></div>
             <p class="hint">参加者・閲覧者画面へリアルタイム反映されます。重要連絡は固定表示できます。</p>
@@ -495,7 +528,7 @@
           </article>
 
           <article class="panel wide backup-panel admin-tab-panel" data-admin-category="data">
-            <div class="panel-heading"><h2>バックアップ・データ出力</h2><span class="mini-badge">v1.0.15</span></div>
+            <div class="panel-heading"><h2>バックアップ・データ出力</h2><span class="mini-badge">v1.1.0</span></div>
             <p class="hint">JSONバックアップには申込者の個人情報とチーム用アクセスコードが含まれます。学校・大会事務局の安全な場所に保管してください。管理者・計測係のアクセスコードはバックアップに含めません。</p>
             <div class="backup-actions">
               <button class="primary-btn" id="exportBackupBtn" type="button">現在大会をJSONバックアップ</button>
@@ -541,6 +574,27 @@
             </table>
           </div>
           <div class="team-detail-bottom-actions"><button class="secondary-btn" id="teamDetailBackBtnBottom" type="button">戻る</button><button class="primary-btn" id="saveTeamDetailBtnBottom" type="button">変更を保存</button></div>
+        </div>
+      </section>
+
+      <!-- TEAM SETUP / RUN ORDER -->
+      <section id="screen-team-setup" class="screen team-setup-screen">
+        <div class="panel team-setup-panel">
+          <div class="team-setup-head">
+            <div><small id="teamSetupNo">チーム -</small><h2 id="teamSetupHeading">出走登録</h2><span class="status-chip pending" id="teamSetupStatus">編成待ち</span></div>
+            <button class="secondary-btn" id="teamSetupLogoutBtn" type="button">ログアウト</button>
+          </div>
+          <div id="teamSetupMessage" class="team-setup-message">本部のチーム編成後、チーム名と走順を登録してください。</div>
+          <label class="team-name-editor">チーム名<input id="teamSetupName" maxlength="60" placeholder="チームで相談して決めてください" /></label>
+          <section class="team-members-box"><div class="panel-heading"><h3>チームメンバー</h3><span id="teamMemberCount" class="mini-badge">0人</span></div><div id="teamMemberChips" class="team-member-chips"></div></section>
+          <section class="team-run-order-box"><div class="panel-heading"><div><h3>走順・出走回数</h3><p class="hint">各区間の走者を選んでください。同じ選手を複数区間に設定できます。</p></div></div><div id="teamRunOrderRows" class="team-run-order-rows"></div></section>
+          <section class="run-count-box"><h3>選手別 出走回数</h3><div id="teamRunCounts" class="run-count-list"></div></section>
+          <div class="team-setup-actions">
+            <button class="secondary-btn" id="saveTeamSetupDraftBtn" type="button">下書きを保存</button>
+            <button class="primary-btn" id="submitTeamSetupBtn" type="button">出走登録を提出</button>
+            <button class="secondary-btn hidden" id="withdrawTeamSetupBtn" type="button">提出を取り下げる</button>
+            <button class="primary-btn green hidden" id="openTeamTimerBtn" type="button">チーム参考計測へ</button>
+          </div>
         </div>
       </section>
 
@@ -620,6 +674,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <script type="module" src="app.js?v=1.0.24"></script>
+  <script type="module" src="app.js?v=1.1.0"></script>
 </body>
 </html>

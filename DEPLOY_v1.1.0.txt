@@ -1,0 +1,14 @@
+駅伝アプリ v1.1.0 更新手順
+
+1. Supabase（school-events）→ SQL Editor を開く
+2. supabase-patch-v1.1.0.sql を実行する
+   ※ OFES、Site URL、既存テーブル、既存UIDは変更しません。
+3. GitHub OtoyoAcademy/otoyo-ekiden-timer のファイルを本フォルダの内容で上書きする
+4. GitHub Pages が main / (root) になっていることを確認する
+5. 公開ページを再読み込みする
+6. 管理者 →「当日・出走準備」で以下をテストする
+   参加者登録 → チーム枠作成 → チーム振分 → チーム端末ログイン → 走順提出 → 本部承認
+7. 承認後、計測係画面にチーム・現在区間・現在走者が表示されることを確認する
+
+公開URL想定:
+https://otoyoacademy.github.io/otoyo-ekiden-timer/

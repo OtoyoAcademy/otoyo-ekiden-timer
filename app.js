@@ -8,7 +8,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234', A:'1111', B:'2222', C:'3333' };
-const APP_VERSION='1.0.27';
+const APP_VERSION='1.1.0';
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
   6:'#F6AAD2',7:'#88E2DB',8:'#F3B180',9:'#A5BDF3',10:'#D2E58A'
@@ -58,8 +58,9 @@ let pendingQueue = loadQueue();
 function freshState(){
   return {
     meta:{ raceStatus:'before', startAt:null, finishAt:null, notice:DEFAULT_NOTICE, version:100, eventId:'legacy-current', eventYear:null },
-    settings:{ eventName:'大豊学園駅伝大会', eventDate:'', entryDeadline:'', venue:'大豊学園', contact:'大会事務局', ekidenEntryEnabled:true, entryOpen:true, funRunEnabled:true, funRunEntryOpen:true, funRunTitle:'ファンラン', funRunCertificateTitle:'がんばったで賞', legCount:15, legDistances:{}, certificate:{ organizerName:'', issuerName:'大会実行委員長', sealMode:'text', sealText:'大豊学園', sealImagePath:'', templates:{teamAward:'',teamRecordAward:'',individualAward:'',recordCertificate:'',funRunAward:''} }, production:{codesConfirmed:false,lastBackupAt:null} },
+    settings:{ eventName:'大豊学園駅伝大会', eventDate:'', entryDeadline:'', venue:'大豊学園', contact:'大会事務局', assemblyTime:'', ekidenEntryEnabled:true, entryOpen:true, funRunEnabled:true, funRunEntryOpen:true, funRunTitle:'ファンラン', funRunCertificateTitle:'がんばったで賞', legCount:15, legDistances:{}, certificate:{ organizerName:'', issuerName:'大会実行委員長', sealMode:'text', sealText:'大豊学園', sealImagePath:'', templates:{teamAward:'',teamRecordAward:'',individualAward:'',recordCertificate:'',funRunAward:''} }, production:{codesConfirmed:false,lastBackupAt:null} },
     applications:{},
+    participants:{},
     funRunEntries:{},
     teams:{},
     officialMeasurements:{},
@@ -80,6 +81,7 @@ function normalizeState(raw){
     meta:{...f.meta,...(r.meta||{})},
     settings:{...f.settings,...(r.settings||{})},
     applications:r.applications||{},
+    participants:r.participants||{},
     funRunEntries:r.funRunEntries||{},
     teams:r.teams||{},
     officialMeasurements:r.officialMeasurements||{},
@@ -170,9 +172,9 @@ function buildCurrentEventArchive(){
   return {
     id:currentEventId(),year:currentEventYear(),name:state.settings?.eventName||'駅伝大会',status:'archived',createdAt:state.meta?.eventCreatedAt||null,archivedAt:syncedNow(),
     settings:structuredClone(state.settings||{}),awards:structuredClone(state.awards||{}),notices:structuredClone(state.notices||{}),
-    applications:cleanArchiveApplications(state.applications),funRunEntries:structuredClone(state.funRunEntries||{}),teams:structuredClone(state.teams||{}),officialMeasurements:structuredClone(state.officialMeasurements||{}),teamMeasurements:structuredClone(state.teamMeasurements||{}),adoptions:structuredClone(state.adoptions||{}),overrides:structuredClone(state.overrides||{}),
+    applications:cleanArchiveApplications(state.applications),participants:structuredClone(state.participants||{}),funRunEntries:structuredClone(state.funRunEntries||{}),teams:structuredClone(state.teams||{}),officialMeasurements:structuredClone(state.officialMeasurements||{}),teamMeasurements:structuredClone(state.teamMeasurements||{}),adoptions:structuredClone(state.adoptions||{}),overrides:structuredClone(state.overrides||{}),
     meta:structuredClone(state.meta||{}),resultSummary:currentResultSummary(),
-    counts:{applications:Object.keys(state.applications||{}).length,funRunEntries:Object.keys(state.funRunEntries||{}).length,funRunAttended:funRunEntryList().filter(x=>x.attended).length,teams:teamList().length,passes:computedPasses().length}
+    counts:{applications:Object.keys(state.applications||{}).length,participants:Object.keys(state.participants||{}).length,funRunEntries:Object.keys(state.funRunEntries||{}).length,funRunAttended:funRunEntryList().filter(x=>x.attended).length,teams:teamList().length,passes:computedPasses().length}
   };
 }
 function makeNewEventId(year){return `evt_${year}_${cryptoRandom(8)}`;}
@@ -200,7 +202,7 @@ async function deleteEventArchive(id){
 function copySettingsForNewEvent(source,name){
   const base=freshState().settings,src=source?.settings||null;
   if(!src)return {...base,eventName:name,eventDate:'',entryDeadline:'',entryOpen:false,funRunEntryOpen:false,legDistances:{},certificate:structuredClone(base.certificate),production:{...base.production,lastBackupAt:null}};
-  return {...base,...structuredClone(src),eventName:name,eventDate:'',entryDeadline:'',entryOpen:false,funRunEntryOpen:false,legDistances:structuredClone(src.legDistances||{}),certificate:structuredClone(src.certificate||base.certificate),production:{...base.production,...(src.production||{}),lastBackupAt:null}};
+  return {...base,...structuredClone(src),eventName:name,eventDate:'',entryDeadline:'',assemblyTime:'',entryOpen:false,funRunEntryOpen:false,legDistances:structuredClone(src.legDistances||{}),certificate:structuredClone(src.certificate||base.certificate),production:{...base.production,...(src.production||{}),lastBackupAt:null}};
 }
 function copyAwardsForNewEvent(source){
   const base=freshState().awards,src=source?.awards||null,next={...base,...(src?structuredClone(src):{})};next.formalResultsPublished=false;next.individualAwardsPublished=false;return next;
@@ -251,7 +253,7 @@ async function createNewAnnualEvent(){
   if(supabaseMode&&supabaseReady){const {error}=await sb.rpc('ekiden_prepare_new_event');if(error){console.error('ekiden_prepare_new_event failed',error);const msg=String(error.message||error.details||'').slice(0,120);toast(`年度切替の安全処理に失敗しました${msg?`：${msg}`:''}`);return;}}privateTeamCodes={};
   if(!(await purgeCurrentEventRows())){toast('旧大会データの整理に失敗しました。年度切替を中止しました');return;}
   const f=freshState(),newId=makeNewEventId(year),newSettings=copySettingsForNewEvent(source,name),newAwards=copyAwardsForNewEvent(source),newMeta={...f.meta,eventId:newId,eventYear:year,eventCreatedAt:syncedNow(),version:100,notice:DEFAULT_NOTICE};
-  queueWrite('meta',newMeta);queueWrite('settings',newSettings);queueWrite('applications',{});queueWrite('funRunEntries',{});queueWrite('teams',{});queueWrite('officialMeasurements',{});queueWrite('teamMeasurements',{});queueWrite('adoptions',{});queueWrite('overrides',{});queueWrite('locks',{operators:{},teams:{}});queueWrite('notices',{});queueWrite('awards',newAwards);
+  queueWrite('meta',newMeta);queueWrite('settings',newSettings);queueWrite('applications',{});queueWrite('participants',{});queueWrite('funRunEntries',{});queueWrite('teams',{});queueWrite('officialMeasurements',{});queueWrite('teamMeasurements',{});queueWrite('adoptions',{});queueWrite('overrides',{});queueWrite('locks',{operators:{},teams:{}});queueWrite('notices',{});queueWrite('awards',newAwards);
   certificateResolvedUrls={teamAward:'',teamRecordAward:'',individualAward:'',recordCertificate:'',funRunAward:'',seal:''};selectedArchiveId=null;
   const y=document.getElementById('newEventYear'),n=document.getElementById('newEventName');if(y)y.value='';if(n)n.value='';toast(`${year}年度の新しい大会を作成しました`);
 }
@@ -367,7 +369,7 @@ async function sendQueuedOp(op){
 }
 function flushQueue(){pendingQueue.slice().forEach(sendQueuedOp);}
 async function purgeCurrentEventRows(){
-  const prefixes=['applications','funRunEntries','teams','officialMeasurements','teamMeasurements','adoptions','overrides','locks','notices'];
+  const prefixes=['applications','participants','funRunEntries','teams','officialMeasurements','teamMeasurements','adoptions','overrides','locks','notices'];
   if(!supabaseMode||!supabaseReady||!sb){prefixes.forEach(k=>{state[k]=k==='locks'?{operators:{},teams:{}}:{};});saveLocalSnapshot();return true;}
   for(const prefix of prefixes){
     let r=await sb.from('ekiden_kv').delete().eq('path',prefix);if(r.error){console.error(r.error);return false;}
@@ -412,7 +414,7 @@ async function initSupabase(){
   if(!config?.url||!config?.publishableKey||!window.supabase){supabaseMode=false;supabaseReady=false;renderSyncStatus();return;}
   supabaseMode=true;
   try{
-    sb=window.supabase.createClient(config.url,config.publishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
+    sb=window.supabase.createClient(config.url,config.publishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:'school-events-ekiden-auth'}});
     let {data:{session}}=await sb.auth.getSession();
     if(!session){const {data,error}=await sb.auth.signInAnonymously();if(error)throw error;session=data.session;}
     supabaseUserId=session?.user?.id||null;supabaseReady=true;supabaseConnected=true;
@@ -443,7 +445,7 @@ const screens=[...document.querySelectorAll('.screen')];
 function go(name){
   currentScreen=name; screens.forEach(s=>s.classList.toggle('active',s.id===`screen-${name}`));
   document.getElementById('appTopbar').classList.toggle('hidden',name==='top');
-  const titles={'entry':'参加申込','entry-complete':'申込完了','funrun-entry':'ファンラン受付','funrun-complete':'ファンラン受付完了','admin-login':'管理者ログイン','timer-login':'計測係ログイン','admin':'管理者画面','timer':'運営計測','team-timer':'チーム参考計測','participant':'参加者・閲覧画面','team-detail':'チーム詳細・編集'};
+  const titles={'entry':'参加申込','entry-complete':'申込完了','funrun-entry':'ファンラン受付','funrun-complete':'ファンラン受付完了','admin-login':'管理者ログイン','timer-login':'計測係ログイン','admin':'管理者画面','timer':'運営計測','team-setup':'チーム出走登録','team-timer':'チーム参考計測','participant':'参加者・閲覧画面','team-detail':'チーム詳細・編集'};
   document.getElementById('topbarTitle').textContent=titles[name]||'駅伝大会運営システム';
   renderCurrent(); window.scrollTo({top:0,behavior:'smooth'});
 }
@@ -454,6 +456,7 @@ function renderCurrent(){
   if(currentScreen==='funrun-entry')renderFunRunEntry();
   if(currentScreen==='admin')renderAdmin();
   if(currentScreen==='timer')renderTimer();
+  if(currentScreen==='team-setup')renderTeamSetup();
   if(currentScreen==='team-timer')renderTeamTimer();
   if(currentScreen==='participant')renderParticipant();
   if(currentScreen==='team-detail')renderTeamDetail();
@@ -478,7 +481,7 @@ document.getElementById('timerEnterBtn').addEventListener('click',async()=>{
 });
 document.getElementById('teamEnterBtn').addEventListener('click',async()=>{
   const no=document.getElementById('teamLoginNo').value.trim();const code=document.getElementById('teamLoginCode').value.trim();const t=getTeam(no);
-  if(!t){toast('チーム番号が見つかりません');return;}const ok=supabaseMode?await supabaseRoleLogin('team',String(t.teamNo),code):String(t.accessCode||'')===String(code);if(!ok){toast('チーム用アクセスコードが違います');return;}currentTeamNo=String(t.teamNo);if(!supabaseMode)currentSession={role:'team',id:String(t.teamNo)};if(!(await claimLock('teams',String(t.teamNo)))){if(supabaseMode)await sb.rpc('ekiden_sign_out');toast('このチームの計測画面は別端末で使用中です');return;}startHeartbeat();go('team-timer');
+  if(!t){toast('チーム番号が見つかりません');return;}const ok=supabaseMode?await supabaseRoleLogin('team',String(t.teamNo),code):String(t.accessCode||'')===String(code);if(!ok){toast('チーム用アクセスコードが違います');return;}currentTeamNo=String(t.teamNo);if(!supabaseMode)currentSession={role:'team',id:String(t.teamNo)};if(!(await claimLock('teams',String(t.teamNo)))){if(supabaseMode)await sb.rpc('ekiden_sign_out');toast('このチーム画面は別端末で使用中です');return;}startHeartbeat();go('team-setup');
 });
 
 async function claimLock(kind,id){
@@ -542,7 +545,7 @@ function personalBestRecords(){
   computedPasses().forEach(p=>{
     const runner=runnerFor(p.teamNo,p.leg)||{};const lap=lapTime(p);
     if(!runner.name||lap==null||lap<=0)return;
-    const personKey=`${p.teamNo}::${String(runner.name).trim()}`;
+    const personKey=runner.participantId?`participant::${runner.participantId}`:`${p.teamNo}::${String(runner.name).trim()}`;
     const rec={personKey,teamNo:String(p.teamNo),teamName:p.teamName,leg:p.leg,name:runner.name,sex:runner.sex||'',ageGroup:normalizeAgeGroup(runner.ageGroup,runner.age),age:runner.age??null,lap};
     if(!map.has(personKey)||lap<map.get(personKey).lap)map.set(personKey,rec);
   });
@@ -1008,12 +1011,12 @@ function renderLegDistanceInputs(count,preserve=false){
 }
 function renderEventSettings(){
   const x=state.settings||{};
-  document.getElementById('settingEventName').value=x.eventName||'';document.getElementById('settingEventDate').value=x.eventDate||'';document.getElementById('settingEntryDeadline').value=x.entryDeadline||'';document.getElementById('settingVenue').value=x.venue||'';document.getElementById('settingContact').value=x.contact||'';document.getElementById('settingLegCount').value=getLegCount();document.getElementById('settingEkidenEntryEnabled').checked=x.ekidenEntryEnabled!==false;document.getElementById('settingEntryOpen').checked=!!x.entryOpen;document.getElementById('settingFunRunEnabled').checked=x.funRunEnabled!==false;document.getElementById('settingFunRunEntryOpen').checked=x.funRunEntryOpen!==false;document.getElementById('settingFunRunTitle').value=x.funRunTitle||'ファンラン';document.getElementById('settingFunRunCertificateTitle').value=x.funRunCertificateTitle||'がんばったで賞';renderLegDistanceInputs(getLegCount());
+  document.getElementById('settingEventName').value=x.eventName||'';document.getElementById('settingEventDate').value=x.eventDate||'';document.getElementById('settingEntryDeadline').value=x.entryDeadline||'';document.getElementById('settingVenue').value=x.venue||'';document.getElementById('settingContact').value=x.contact||'';document.getElementById('settingAssemblyTime').value=x.assemblyTime||'';document.getElementById('settingLegCount').value=getLegCount();document.getElementById('settingEkidenEntryEnabled').checked=x.ekidenEntryEnabled!==false;document.getElementById('settingEntryOpen').checked=!!x.entryOpen;document.getElementById('settingFunRunEnabled').checked=x.funRunEnabled!==false;document.getElementById('settingFunRunEntryOpen').checked=x.funRunEntryOpen!==false;document.getElementById('settingFunRunTitle').value=x.funRunTitle||'ファンラン';document.getElementById('settingFunRunCertificateTitle').value=x.funRunCertificateTitle||'がんばったで賞';renderLegDistanceInputs(getLegCount());
 }
 document.getElementById('saveEventSettingsBtn').addEventListener('click',()=>{
   const oldCount=getLegCount();const legCount=Math.max(1,Math.min(30,Number(document.getElementById('settingLegCount').value)||15));
   if(legCount<oldCount&&(teamList().some(t=>(t.runners||[]).some(r=>Number(r.leg)>legCount))||computedPasses().some(p=>p.leg>legCount))&&!confirm(`区間数を${oldCount}から${legCount}へ減らします。第${legCount+1}区間以降の既存データは削除せず保存されますが、画面・計測対象から外れます。続けますか？`))return;
-  const legDistances=readLegDistanceDraft();const x={...(state.settings||{}),eventName:document.getElementById('settingEventName').value.trim()||'大豊学園駅伝大会',eventDate:document.getElementById('settingEventDate').value,entryDeadline:document.getElementById('settingEntryDeadline').value,venue:document.getElementById('settingVenue').value.trim(),contact:document.getElementById('settingContact').value.trim(),ekidenEntryEnabled:document.getElementById('settingEkidenEntryEnabled').checked,entryOpen:document.getElementById('settingEntryOpen').checked,funRunEnabled:document.getElementById('settingFunRunEnabled').checked,funRunEntryOpen:document.getElementById('settingFunRunEntryOpen').checked,funRunTitle:document.getElementById('settingFunRunTitle').value.trim()||'ファンラン',funRunCertificateTitle:document.getElementById('settingFunRunCertificateTitle').value.trim()||'がんばったで賞',legCount,legDistances};
+  const legDistances=readLegDistanceDraft();const x={...(state.settings||{}),eventName:document.getElementById('settingEventName').value.trim()||'大豊学園駅伝大会',eventDate:document.getElementById('settingEventDate').value,entryDeadline:document.getElementById('settingEntryDeadline').value,venue:document.getElementById('settingVenue').value.trim(),contact:document.getElementById('settingContact').value.trim(),assemblyTime:document.getElementById('settingAssemblyTime').value,ekidenEntryEnabled:document.getElementById('settingEkidenEntryEnabled').checked,entryOpen:document.getElementById('settingEntryOpen').checked,funRunEnabled:document.getElementById('settingFunRunEnabled').checked,funRunEntryOpen:document.getElementById('settingFunRunEntryOpen').checked,funRunTitle:document.getElementById('settingFunRunTitle').value.trim()||'ファンラン',funRunCertificateTitle:document.getElementById('settingFunRunCertificateTitle').value.trim()||'がんばったで賞',legCount,legDistances};
   queueWrite('settings',x);const ds=Object.values(legDistances).filter(v=>Number(v)>0);toast(`大会・申込設定を保存しました（${legCount}区間${ds.length?`・距離設定あり`:''}）`);
 });
 document.getElementById('settingLegCount')?.addEventListener('input',()=>{const n=Math.max(1,Math.min(30,Number(document.getElementById('settingLegCount').value)||15));renderLegDistanceInputs(n,true);});
@@ -1156,7 +1159,7 @@ function teamGuideHtml(teamNo){
       <tr><th>開催日</th><td>${printEscape(formatEventDateForGuide(cfg.eventDate))}</td><th>会場</th><td>${printEscape(cfg.venue||'未設定')}</td></tr>
       <tr><th>事務局</th><td colspan="3">${printEscape(cfg.contact||'大会事務局')}</td></tr>
     </tbody></table>
-    <div class="guide-note"><strong>チーム参考計測について</strong><br>「計測係」→「チーム計測係」から、上記のチーム番号とアクセスコードでログインしてください。チーム側のタイムはバックアップ用の参考記録で、運営側の記録が正式記録です。</div>
+    <div class="guide-note"><strong>チームアプリについて</strong><br>上記のチーム番号とアクセスコードでログインし、本部から割り当てられたメンバーを確認して、チーム名・全区間の走順・出走回数を登録してください。提出後、本部が承認すると出走準備完了です。チーム参考計測を使う場合も同じログインを使用します。</div>
     <h2>登録走者（全${legCount}区間）</h2>
     <div class="runner-grid">${runnerColumns}</div>
     <p class="sheet-foot">この用紙はチーム内で保管してください。アクセスコードを第三者へ公開しないでください。</p>
@@ -1171,8 +1174,8 @@ function printTeamGuide(teamNos){
   </style></head><body>${sheets}<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),350));<\/script></body></html>`);w.document.close();
 }
 
-function teamAppLoginUrl(){
-  const u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('screen','timer-login');u.searchParams.set('role','team');return u.toString();
+function teamAppLoginUrl(teamNo=''){
+  const u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('screen','timer-login');u.searchParams.set('role','team');if(teamNo)u.searchParams.set('team',String(teamNo));return u.toString();
 }
 function makeQrDataUrl(text,size=220){
   if(!window.QRCode)return '';
@@ -1186,26 +1189,25 @@ function teamAppRegistrationNoticeHtml(teamNo,qrData){
   const t=getTeam(teamNo);if(!t)return '';
   const app=t.sourceApplicationId?state.applications?.[t.sourceApplicationId]:null;
   const cfg=state.settings||{},code=privateTeamCodes[String(t.teamNo)]||t.accessCode||app?.issuedAccessCode||'未設定';
-  const appUrl=teamAppLoginUrl();
+  const appUrl=teamAppLoginUrl(t.teamNo);
   return `<section class="app-notice-sheet">
     <header class="app-notice-head"><img src="${printEscape(absoluteAppUrl('assets/logo-kanji.png'))}" alt="駅伝"><div><div class="app-notice-event">${printEscape(cfg.eventName||'駅伝大会')}</div><h1>駅伝アプリ 登録・ログインのお知らせ</h1></div></header>
-    <p class="app-notice-lead">大会当日のチーム参考計測や確認に使用する駅伝アプリのご案内です。下記のチーム番号とアクセスコードは、チーム内で大切に保管してください。</p>
+    <p class="app-notice-lead">大会当日のチーム名・走順登録と、必要に応じたチーム参考計測に使用する駅伝アプリのご案内です。下記のチーム番号とアクセスコードは、チーム内で大切に保管してください。</p>
     <div class="app-notice-team"><span>チーム名</span><strong>${printEscape(t.teamName||'—')}</strong></div>
     <div class="app-notice-main">
       <div class="app-notice-qr">${qrData?`<img src="${qrData}" alt="駅伝アプリQR">`:`<div class="qr-fallback">QRを表示できませんでした<br><small>${printEscape(appUrl)}</small></div>`}<b>駅伝アプリを開く</b><small>${printEscape(appUrl)}</small></div>
       <div class="app-notice-credentials"><div><small>チーム番号</small><strong>${printEscape(t.teamNo)}</strong></div><div><small>チーム用アクセスコード</small><strong>${printEscape(code)}</strong></div></div>
     </div>
-    <section class="app-notice-steps"><h2>利用方法</h2><ol><li>QRコードをスマートフォン等で読み取り、駅伝アプリを開きます。</li><li>「チーム計測係」の画面を選びます。QRから開いた場合は、チームログイン画面が表示されます。</li><li>上記の<strong>チーム番号</strong>と<strong>アクセスコード</strong>を入力してログインします。</li><li>必要に応じて、ブラウザのメニューから「ホーム画面に追加」または「アプリをインストール」を行うと、次回から開きやすくなります。</li></ol></section>
-    <div class="app-notice-caution"><strong>ご注意</strong><ul><li>このアクセスコードは、チーム関係者以外には知らせないでください。</li><li>チーム側で計測したタイムはバックアップ用の参考記録です。正式記録は大会運営側の計測を使用します。</li><li>アクセスできない場合やコードを紛失した場合は、大会事務局へご連絡ください。</li></ul></div>
+    <section class="app-notice-steps"><h2>利用方法</h2><ol><li>QRコードをスマートフォン等で読み取り、駅伝アプリを開きます。</li><li>「チーム」の画面を選びます。QRから開いた場合は、チームログイン画面が表示されます。</li><li>上記の<strong>チーム番号</strong>と<strong>アクセスコード</strong>を入力してログインします。</li><li>本部から割り当てられたメンバーを確認し、チーム名・全区間の走順・出走回数を登録して本部へ提出します。</li><li>本部が承認すると「出走準備完了」になります。</li><li>必要に応じて、ブラウザのメニューから「ホーム画面に追加」または「アプリをインストール」を行うと、次回から開きやすくなります。</li></ol></section>
+    <div class="app-notice-caution"><strong>ご注意</strong><ul><li>このアクセスコードは、チーム関係者以外には知らせないでください。</li><li>走順は本部承認後に確定します。変更が必要な場合は大会本部へ申し出てください。</li><li>チーム側で計測したタイムはバックアップ用の参考記録です。正式記録は大会運営側の計測を使用します。</li><li>アクセスできない場合やコードを紛失した場合は、大会事務局へご連絡ください。</li></ul></div>
     <table class="app-notice-info"><tbody><tr><th>開催日</th><td>${printEscape(formatEventDateForGuide(cfg.eventDate))}</td><th>会場</th><td>${printEscape(cfg.venue||'未設定')}</td></tr><tr><th>大会事務局</th><td colspan="3">${printEscape(cfg.contact||'大会事務局')}</td></tr></tbody></table>
     <footer>この文書は ${printEscape(cfg.eventName||'駅伝大会')} のチーム用案内です。</footer>
   </section>`;
 }
 function printTeamAppRegistrationNotices(teamNos){
   const nos=(teamNos||[]).map(String).filter(no=>getTeam(no));if(!nos.length){toast('印刷するチームがありません');return;}
-  const url=teamAppLoginUrl(),qrData=makeQrDataUrl(url,240);
   const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}
-  const sheets=nos.map(no=>teamAppRegistrationNoticeHtml(no,qrData)).join('');
+  const sheets=nos.map(no=>teamAppRegistrationNoticeHtml(no,makeQrDataUrl(teamAppLoginUrl(no),240))).join('');
   w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>駅伝アプリ 登録・ログインのお知らせ</title><style>
     @page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}body{margin:0;background:#fff;color:#17324d;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif}.app-notice-sheet{height:277mm;page-break-after:always;padding:2mm 3mm;overflow:hidden}.app-notice-sheet:last-child{page-break-after:auto}.app-notice-head{display:flex;align-items:center;gap:5mm;border-bottom:1.2mm solid #2280c6;padding-bottom:4mm}.app-notice-head img{width:27mm;height:18mm;object-fit:contain}.app-notice-event{font-size:3.3mm;font-weight:800;color:#57758f}.app-notice-head h1{font-size:7.3mm;margin:1mm 0 0}.app-notice-lead{font-size:4mm;line-height:1.7;margin:5mm 1mm}.app-notice-team{display:flex;align-items:center;gap:5mm;border-radius:4mm;background:#eef7ff;padding:4mm 6mm;margin-bottom:5mm}.app-notice-team span{font-size:3.7mm;font-weight:800;color:#5d7890}.app-notice-team strong{font-size:6.2mm}.app-notice-main{display:grid;grid-template-columns:70mm 1fr;gap:8mm;align-items:center}.app-notice-qr{text-align:center;font-size:3.7mm}.app-notice-qr img{width:52mm;height:52mm;display:block;margin:0 auto 2mm}.app-notice-qr>b{display:block}.app-notice-qr>small{display:block;margin-top:1.5mm;font-size:2.3mm;color:#6a7f91;overflow-wrap:anywhere}.qr-fallback{width:52mm;height:52mm;border:1px dashed #9eb5c6;display:flex;align-items:center;justify-content:center;flex-direction:column;margin:0 auto 2mm;font-size:3mm}.app-notice-credentials{display:grid;gap:5mm}.app-notice-credentials>div{border:1mm solid #2387d3;border-radius:4mm;background:#f6fbff;padding:5mm;text-align:center}.app-notice-credentials small{display:block;font-size:3.4mm;font-weight:800;color:#5b7890}.app-notice-credentials strong{display:block;font-size:10mm;letter-spacing:.08em;margin-top:1mm}.app-notice-steps{margin-top:6mm}.app-notice-steps h2{font-size:5mm;margin:0 0 2mm}.app-notice-steps ol{margin:0;padding-left:7mm;font-size:3.7mm;line-height:1.7}.app-notice-caution{margin-top:5mm;background:#fff7ea;border-left:1.5mm solid #f29328;border-radius:1mm;padding:3.5mm 5mm;font-size:3.5mm;line-height:1.55}.app-notice-caution ul{margin:1.5mm 0 0;padding-left:6mm}.app-notice-info{width:100%;border-collapse:collapse;margin-top:5mm;font-size:3.4mm}.app-notice-info th,.app-notice-info td{border:.3mm solid #cbdbe8;padding:2.5mm 3mm}.app-notice-info th{background:#eef5fa;text-align:left;width:16%}.app-notice-sheet footer{text-align:right;font-size:2.8mm;color:#718697;margin-top:4mm}@media print{body{background:#fff}}
   </style></head><body>${sheets}<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),350));<\/script></body></html>`);w.document.close();
@@ -1228,7 +1230,7 @@ function stageTeamDeletion(no){
   const t=getTeam(no);if(!t)return false;
   const nextTeams={...(state.teams||{})};delete nextTeams[teamKey(no)];state.teams=nextTeams;
   if(t.sourceApplicationId&&state.applications?.[t.sourceApplicationId]){const a=state.applications[t.sourceApplicationId];state.applications={...(state.applications||{}),[t.sourceApplicationId]:{...a,status:'pending',issuedTeamNo:null,issuedAccessCode:null,approvedAt:null,updatedAt:syncedNow()}};pendingDeletedApplicationIds.add(String(t.sourceApplicationId));}
-  pendingDeletedTeamNos.add(String(no));saveLocalSnapshot();teamManagementDirty=true;renderCurrent();updateTeamManagementSaveUi();return true;
+  const nextParticipants=structuredClone(state.participants||{});Object.values(nextParticipants).forEach(p=>{if(String(p?.teamNo||'')===String(no))p.teamNo='';});state.participants=nextParticipants;pendingDeletedTeamNos.add(String(no));saveLocalSnapshot();teamManagementDirty=true;renderCurrent();updateTeamManagementSaveUi();return true;
 }
 async function deleteTeam(no){
   const t=getTeam(no);if(!t)return;if(teamProgress(no)>0){toast('計測記録があるチームは削除できません');return;}
@@ -1242,7 +1244,7 @@ function bulkDeleteRegisteredTeams(){
   if(!confirm(`登録中の${teams.length}チームをすべて削除予定にしますか？\n申込データは残し、承認状態だけ未確認へ戻します。`))return;
   if(!confirm('本当に全チームを削除しますか？\nこの操作は「変更を保存」を押すまで確定しません。'))return;
   for(const t of teams){pendingDeletedTeamNos.add(String(t.teamNo));if(t.sourceApplicationId&&state.applications?.[t.sourceApplicationId]){const a=state.applications[t.sourceApplicationId];state.applications[t.sourceApplicationId]={...a,status:'pending',issuedTeamNo:null,issuedAccessCode:null,approvedAt:null,updatedAt:syncedNow()};pendingDeletedApplicationIds.add(String(t.sourceApplicationId));}}
-  state.teams={};saveLocalSnapshot();teamManagementDirty=true;renderCurrent();updateTeamManagementSaveUi();toast('全チームを削除予定にしました。「変更を保存」で確定してください');
+  state.teams={};const nextParticipants=structuredClone(state.participants||{});Object.values(nextParticipants).forEach(p=>{if(p)p.teamNo='';});state.participants=nextParticipants;saveLocalSnapshot();teamManagementDirty=true;renderCurrent();updateTeamManagementSaveUi();toast('全チームを削除予定にしました。「変更を保存」で確定してください');
 }
 async function saveTeamManagementChanges(){
   if(!teamManagementDirty){toast('保存する変更はありません');return;}
@@ -1253,6 +1255,7 @@ async function saveTeamManagementChanges(){
       for(const no of pendingDeletedTeamNos){const ok=await deleteTeamSecret(no);if(!ok)throw new Error(`チーム${no}のアクセスコード削除に失敗しました`);}
       let r=await sb.from('ekiden_kv').delete().like('path','teams/%');if(r.error)throw r.error;
       r=await sb.from('ekiden_kv').upsert({path:'teams',value:sanitizeRemoteValue('teams',state.teams||{}),updated_at:new Date().toISOString()},{onConflict:'path'});if(r.error)throw r.error;
+      r=await sb.from('ekiden_kv').upsert({path:'participants',value:state.participants||{},updated_at:new Date().toISOString()},{onConflict:'path'});if(r.error)throw r.error;
       for(const appId of pendingDeletedApplicationIds){
         const app=state.applications?.[appId];
         if(app){const rr=await sb.from('ekiden_kv').upsert({path:`applications/${app.id}`,value:app,updated_at:new Date().toISOString()},{onConflict:'path'});if(rr.error)throw rr.error;}
@@ -1282,6 +1285,131 @@ document.getElementById('exportApplicationsBtn').addEventListener('click',()=>{
   const out=[['receipt_no','status','team_name','representative','phone','email','fax','address','contact_preference','student_contact','notes','submitted_at','issued_team_no','issued_access_code']];applicationList().forEach(a=>{const c=a.contact||{};out.push([a.receiptNo||'',a.status||'',a.teamName||'',c.repName||'',c.phone||'',c.email||'',c.fax||'',c.address||'',contactPrefLabel(c.contactPref),c.studentName||'',a.notes||'',a.submittedAt?new Date(a.submittedAt).toISOString():'',a.issuedTeamNo||'',a.issuedAccessCode||'']);});downloadText('\uFEFF'+out.map(r=>r.map(csvEscape).join(',')).join('\r\n'),'ekiden_application_list.csv','text/csv;charset=utf-8');
 });
 
+
+// ---------- v1.1.0 participant roster / lottery team setup ----------
+function participantRosterList(){return Object.values(state.participants||{}).filter(Boolean).sort((a,b)=>naturalCompare(a.name,b.name)||naturalCompare(a.id,b.id));}
+function teamMembers(t){
+  if(Array.isArray(t?.members))return t.members;
+  const map=new Map();(t?.runners||[]).forEach(r=>{if(!r?.name)return;const id=r.participantId||`legacy_${String(r.name).trim()}`;if(!map.has(id))map.set(id,{id,name:r.name,sex:r.sex||'',ageGroup:r.ageGroup||''});});return [...map.values()];
+}
+function teamSetupStatusKey(t){
+  if(!t)return 'none';
+  if(t.setupStatus)return t.setupStatus;
+  if(!Array.isArray(t.members))return 'approved'; // legacy/imported teams remain race-ready
+  return t.members.length?'assigned':'formed';
+}
+function teamSetupStatusLabel(t){return ({formed:'チーム枠作成済',assigned:'編成済',draft:'入力中',submitted:'提出済',approved:'出走準備完了',returned:'差戻し'})[teamSetupStatusKey(t)]||'未設定';}
+function isTeamReadyForRace(t){return teamSetupStatusKey(t)==='approved';}
+function participantTeamName(no){const t=getTeam(no);return t?`チーム${t.teamNo}${t.teamName?` ${t.teamName}`:''}`:'未所属';}
+function participantMemberSignature(list){return (list||[]).map(x=>x.id).sort().join('|');}
+function updateParticipantRecord(id,patch){
+  const cur=state.participants?.[id];if(!cur)return;
+  const next={...(state.participants||{}),[id]:{...cur,...patch,updatedAt:syncedNow()}};
+  queueWrite('participants',next);syncTeamsFromParticipantAssignments(next);
+}
+function syncTeamsFromParticipantAssignments(participants=state.participants){
+  const all=Object.values(participants||{}).filter(Boolean),nextTeams=structuredClone(state.teams||{});
+  Object.values(nextTeams).forEach(t=>{
+    if(!t||!Array.isArray(t.members))return;
+    const members=all.filter(p=>!p.absent&&String(p.teamNo||'')===String(t.teamNo)).map(p=>({id:p.id,name:p.name,sex:p.sex||'',ageGroup:p.ageGroup||''}));
+    const oldSig=participantMemberSignature(t.members),newSig=participantMemberSignature(members);const valid=new Set(members.map(m=>m.id));
+    t.members=members;
+    const memberMap=new Map(members.map(m=>[m.id,m]));
+    t.runners=(t.runners||[]).filter(r=>!r.participantId||valid.has(r.participantId)).map(r=>{const m=r.participantId?memberMap.get(r.participantId):null;return m?{...r,name:m.name,sex:m.sex||'',ageGroup:m.ageGroup||''}:r;});
+    if(oldSig!==newSig){
+      if(['approved','submitted'].includes(t.setupStatus)){t.setupStatus='returned';t.setupApprovedAt=null;t.setupSubmittedAt=null;t.setupReturnReason='本部でチームメンバーが変更されました。走順を確認して再提出してください。';}
+      else if(!t.setupStatus||t.setupStatus==='formed')t.setupStatus=members.length?'assigned':'formed';
+      t.setupUpdatedAt=syncedNow();
+    }
+  });
+  queueWrite('teams',nextTeams);
+}
+function renderParticipantRosterAdmin(){
+  const rows=participantRosterList(),el=document.getElementById('participantRosterList'),badge=document.getElementById('participantRosterCount');if(!el)return;
+  if(badge)badge.textContent=`${rows.length}人`;
+  const teams=teamList();
+  if(!rows.length){el.innerHTML='<div class="empty-state">参加者名簿はまだありません。CSVまたは上の入力欄から登録してください。</div>';return;}
+  el.innerHTML=`<table class="data-table participant-roster-table"><thead><tr><th>氏名</th><th>性別</th><th>表彰区分</th><th>くじ引き後の所属</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input data-part-name="${esc(p.id)}" value="${esc(p.name||'')}" /></td><td><select data-part-sex="${esc(p.id)}"><option value="">未設定</option>${['男','女','回答しない'].map(v=>`<option ${p.sex===v?'selected':''}>${v}</option>`).join('')}</select></td><td><select data-part-group="${esc(p.id)}"><option value="">未設定</option>${AGE_GROUPS.map(v=>`<option ${p.ageGroup===v?'selected':''}>${esc(v)}</option>`).join('')}</select></td><td><select data-part-team="${esc(p.id)}"><option value="">未所属</option>${teams.map(t=>`<option value="${esc(t.teamNo)}" ${String(p.teamNo||'')===String(t.teamNo)?'selected':''}>チーム${esc(t.teamNo)}${t.teamName?` ${esc(t.teamName)}`:''}</option>`).join('')}</select></td><td><label class="compact-check"><input type="checkbox" data-part-absent="${esc(p.id)}" ${p.absent?'checked':''}/> 欠席</label></td><td><button class="tiny-btn red" data-delete-participant="${esc(p.id)}">削除</button></td></tr>`).join('')}</tbody></table>`;
+  el.querySelectorAll('[data-part-name]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partName,{name:x.value.trim()})));
+  el.querySelectorAll('[data-part-sex]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partSex,{sex:x.value})));
+  el.querySelectorAll('[data-part-group]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partGroup,{ageGroup:x.value})));
+  el.querySelectorAll('[data-part-team]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partTeam,{teamNo:x.value,absent:false})));
+  el.querySelectorAll('[data-part-absent]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partAbsent,{absent:x.checked,teamNo:x.checked?'':(state.participants?.[x.dataset.partAbsent]?.teamNo||'')})));
+  el.querySelectorAll('[data-delete-participant]').forEach(b=>b.addEventListener('click',()=>{const r=state.participants?.[b.dataset.deleteParticipant];if(!r)return;if(!confirm(`${r.name||'この参加者'}を名簿から削除しますか？`))return;const next={...(state.participants||{})};delete next[r.id];queueWrite('participants',next);syncTeamsFromParticipantAssignments(next);toast('参加者を削除しました');}));
+}
+function addParticipantFromAdmin(){
+  const name=document.getElementById('participantNameInput')?.value.trim();if(!name){toast('氏名を入力してください');return;}
+  const id=makeId('p'),row={id,name,sex:document.getElementById('participantSexInput')?.value||'',ageGroup:document.getElementById('participantGroupInput')?.value||'',teamNo:'',absent:false,createdAt:syncedNow(),updatedAt:syncedNow()};
+  queueWrite('participants',{...(state.participants||{}),[id]:row});document.getElementById('participantNameInput').value='';toast('参加者を追加しました');
+}
+function downloadParticipantCsvTemplate(){downloadText('\uFEFFparticipant_name,sex,age_group\n山田 太郎,男,中学生\n佐藤 花子,女,一般（30歳～）\n','ekiden_participant_roster_template.csv','text/csv;charset=utf-8');}
+async function importParticipantCsv(file){
+  if(!file)return;const lines=parseCsv((await file.text()).replace(/^\uFEFF/,''));if(lines.length<2){toast('参加者データがありません');return;}
+  const headers=lines[0].map(x=>x.trim()),nameIdx=headers.indexOf('participant_name'),sexIdx=headers.indexOf('sex'),groupIdx=headers.indexOf('age_group');if(nameIdx<0){toast('participant_name列が必要です');return;}
+  const next={...(state.participants||{})};let added=0;lines.slice(1).filter(r=>r.some(v=>String(v).trim())).forEach(r=>{const name=String(r[nameIdx]||'').trim();if(!name)return;const id=makeId('p');next[id]={id,name,sex:sexIdx>=0?String(r[sexIdx]||'').trim():'',ageGroup:groupIdx>=0?(AGE_GROUPS.includes(String(r[groupIdx]||'').trim())?String(r[groupIdx]||'').trim():''):'',teamNo:'',absent:false,createdAt:syncedNow(),updatedAt:syncedNow()};added++;});
+  queueWrite('participants',next);toast(`${added}人を参加者名簿に追加しました`);
+}
+function exportParticipantRosterCsv(){const out=[['participant_id','participant_name','sex','age_group','team_no','absent']];participantRosterList().forEach(p=>out.push([p.id,p.name||'',p.sex||'',p.ageGroup||'',p.teamNo||'',p.absent?'yes':'no']));downloadText('\uFEFF'+out.map(r=>r.map(csvEscape).join(',')).join('\r\n'),'ekiden_participant_roster.csv','text/csv;charset=utf-8');}
+async function createTeamShells(){
+  const count=Math.max(1,Math.min(30,Number(document.getElementById('teamShellCount')?.value)||1));const next={...(state.teams||{})};let created=0;
+  for(let n=1;n<=count;n++){const no=String(n);if(getTeam(no))continue;const code=randomNumericCode();const team={teamNo:no,teamName:'',members:[],runners:[],setupStatus:'formed',source:'lottery',createdAt:syncedNow(),setupUpdatedAt:syncedNow()};if(!supabaseMode)team.accessCode=code;if(supabaseMode&&!(await setTeamSecret(no,code)))return;next[teamKey(no)]=team;created++;}
+  const all=participantRosterList();Object.values(next).forEach(t=>{if(Array.isArray(t.members)){t.members=all.filter(p=>!p.absent&&String(p.teamNo||'')===String(t.teamNo)).map(p=>({id:p.id,name:p.name,sex:p.sex||'',ageGroup:p.ageGroup||''}));if(t.members.length&&t.setupStatus==='formed')t.setupStatus='assigned';}});queueWrite('teams',next);toast(created?`${created}チームの枠とアクセスコードを作成しました`:'指定範囲のチーム枠は作成済みです');
+}
+function renderTeamFormationAdmin(){
+  const el=document.getElementById('teamFormationList'),badge=document.getElementById('teamFormationBadge');if(!el)return;const teams=teamList();const assigned=participantRosterList().filter(p=>p.teamNo&&!p.absent).length,total=participantRosterList().filter(p=>!p.absent).length;if(badge)badge.textContent=`${assigned}/${total}人 振分済`;
+  if(!teams.length){el.innerHTML='<div class="empty-state">まずチーム数を入力して「チーム枠・アクセスコードを作成」を押してください。</div>';return;}
+  el.innerHTML=teams.map(t=>{const members=teamMembers(t);return `<section class="formation-team-card" style="--team-color:${teamColor(t.teamNo)}"><div class="formation-team-head"><div>${teamColorMark(t.teamNo,'large')}<strong>チーム ${esc(t.teamNo)}</strong><span>${esc(t.teamName||'名称未設定')}</span></div><div><span class="status-chip ${teamSetupStatusKey(t)==='approved'?'approved':'pending'}">${esc(teamSetupStatusLabel(t))}</span><small>コード ${esc(privateTeamCodes[String(t.teamNo)]||t.accessCode||'設定済')}</small></div></div><div class="formation-members">${members.length?members.map(m=>`<span>${esc(m.name)}</span>`).join(''):'<em>まだメンバーが割り当てられていません</em>'}</div></section>`;}).join('');
+}
+function renderTeamSetupStatusAdmin(){
+  const el=document.getElementById('teamSetupStatusList');if(!el)return;const teams=teamList();if(!teams.length){el.innerHTML='<div class="empty-state">チーム枠がありません。</div>';return;}
+  el.innerHTML=`<table class="data-table"><thead><tr><th>チーム</th><th>メンバー</th><th>チーム名</th><th>走順</th><th>状態</th><th>操作</th></tr></thead><tbody>${teams.map(t=>{const st=teamSetupStatusKey(t),runners=(t.runners||[]).filter(r=>Number(r.leg)<=getLegCount()),members=teamMembers(t);return `<tr><td>${teamColorMark(t.teamNo)}<b>${esc(t.teamNo)}</b></td><td>${members.length}人</td><td>${esc(t.teamName||'未設定')}</td><td>${runners.length}/${getLegCount()}区間</td><td><span class="status-chip ${st==='approved'?'approved':st==='returned'?'returned':'pending'}">${esc(teamSetupStatusLabel(t))}</span></td><td>${st==='submitted'?`<button class="tiny-btn green" data-approve-setup="${esc(t.teamNo)}">承認</button> <button class="tiny-btn" data-return-setup="${esc(t.teamNo)}">差戻し</button>`:''}<button class="tiny-btn blue" data-view-setup="${esc(t.teamNo)}">内容確認</button></td></tr>`;}).join('')}</tbody></table>`;
+  el.querySelectorAll('[data-approve-setup]').forEach(b=>b.addEventListener('click',()=>approveTeamSetup(b.dataset.approveSetup)));
+  el.querySelectorAll('[data-return-setup]').forEach(b=>b.addEventListener('click',()=>returnTeamSetup(b.dataset.returnSetup)));
+  el.querySelectorAll('[data-view-setup]').forEach(b=>b.addEventListener('click',()=>previewTeamSetup(b.dataset.viewSetup)));
+}
+function previewTeamSetup(no){const t=getTeam(no);if(!t)return;const runners=(t.runners||[]).slice().sort((a,b)=>Number(a.leg)-Number(b.leg));const text=[`チーム${t.teamNo} ${t.teamName||'（名称未設定）'}`,`状態：${teamSetupStatusLabel(t)}`,`メンバー：${teamMembers(t).map(m=>m.name).join('、')||'未登録'}`,'',...Array.from({length:getLegCount()},(_,i)=>{const r=runners.find(x=>Number(x.leg)===i+1);return `第${i+1}区間：${r?.name||'未登録'}`;})].join('\n');alert(text);}
+function approveTeamSetup(no){const t=getTeam(no);if(!t||teamSetupStatusKey(t)!=='submitted')return;const filled=(t.runners||[]).filter(r=>r.name&&Number(r.leg)<=getLegCount()).length;if(filled<getLegCount()){toast('全区間の走者が登録されていません');return;}if(!confirm(`チーム${no}「${t.teamName||'名称未設定'}」を承認し、出走準備完了にしますか？`))return;const next={...(state.teams||{}),[teamKey(no)]:{...t,setupStatus:'approved',setupApprovedAt:syncedNow(),setupUpdatedAt:syncedNow()}};queueWrite('teams',next);toast('出走準備完了にしました');}
+function returnTeamSetup(no){const t=getTeam(no);if(!t)return;const reason=prompt('差戻し理由（任意）','走順・チーム名を確認してください')??null;if(reason===null)return;const next={...(state.teams||{}),[teamKey(no)]:{...t,setupStatus:'returned',setupReturnReason:reason,setupUpdatedAt:syncedNow()}};queueWrite('teams',next);toast('チームへ差し戻しました');}
+function currentTeamSetupMembers(){const t=getTeam(currentTeamNo);return teamMembers(t);}
+function renderTeamSetup(){
+  const t=getTeam(currentTeamNo),noEl=document.getElementById('teamSetupNo'),head=document.getElementById('teamSetupHeading');if(!t){if(head)head.textContent='チームが見つかりません';return;}const st=teamSetupStatusKey(t),members=currentTeamSetupMembers(),locked=['submitted','approved'].includes(st);
+  noEl.textContent=`チーム ${t.teamNo}`;head.textContent=t.teamName||'チーム名・走順の登録';const status=document.getElementById('teamSetupStatus');status.textContent=teamSetupStatusLabel(t);status.className='status-chip '+(st==='approved'?'approved':st==='returned'?'returned':'pending');
+  const msg=document.getElementById('teamSetupMessage');msg.textContent=st==='approved'?'本部承認済みです。出走準備完了です。':st==='submitted'?'本部へ提出済みです。承認をお待ちください。':st==='returned'?`本部から差し戻されました。${t.setupReturnReason||'内容を確認して再提出してください。'}`:members.length?'チームで相談して、チーム名と全区間の走順を登録してください。':'本部がメンバーを振り分けるまでお待ちください。';
+  const name=document.getElementById('teamSetupName');name.value=t.teamName||'';name.disabled=locked||!members.length;
+  document.getElementById('teamMemberCount').textContent=`${members.length}人`;document.getElementById('teamMemberChips').innerHTML=members.length?members.map(m=>`<span>${esc(m.name)}<small>${esc([m.sex,m.ageGroup].filter(Boolean).join('・'))}</small></span>`).join(''):'<div class="empty-state">まだメンバーが割り当てられていません。</div>';
+  const byLeg=new Map((t.runners||[]).map(r=>[Number(r.leg),r])),rows=document.getElementById('teamRunOrderRows');rows.innerHTML=Array.from({length:getLegCount()},(_,i)=>{const leg=i+1,r=byLeg.get(leg)||{},opts=members.map(m=>`<option value="${esc(m.id)}" ${String(r.participantId||'')===String(m.id)?'selected':''}>${esc(m.name)}${m.ageGroup?`（${esc(m.ageGroup)}）`:''}</option>`).join('');return `<div class="team-run-order-row"><div><strong>${esc(legLabel(leg))}</strong><small>${esc(legDistanceLabel(leg)||'距離未設定')}</small></div><select data-team-runner-leg="${leg}" ${locked||!members.length?'disabled':''}><option value="">走者を選択</option>${opts}</select></div>`;}).join('');rows.querySelectorAll('[data-team-runner-leg]').forEach(x=>x.addEventListener('change',renderTeamRunCounts));
+  renderTeamRunCounts();document.getElementById('saveTeamSetupDraftBtn').disabled=locked||!members.length;document.getElementById('submitTeamSetupBtn').disabled=locked||!members.length;document.getElementById('withdrawTeamSetupBtn').classList.toggle('hidden',st!=='submitted');document.getElementById('openTeamTimerBtn').classList.toggle('hidden',st!=='approved');
+}
+function teamSetupDraft(){const t=getTeam(currentTeamNo),members=teamMembers(t),map=new Map(members.map(m=>[String(m.id),m]));const runners=[...document.querySelectorAll('[data-team-runner-leg]')].map(sel=>{const m=map.get(String(sel.value));return m?{participantId:m.id,name:m.name,sex:m.sex||'',ageGroup:m.ageGroup||'',leg:Number(sel.dataset.teamRunnerLeg)}:null;}).filter(Boolean);return {teamName:document.getElementById('teamSetupName')?.value.trim()||'',runners,members};}
+function renderTeamRunCounts(){const box=document.getElementById('teamRunCounts');if(!box)return;const {runners,members}=teamSetupDraft(),counts=new Map(members.map(m=>[m.id,0]));runners.forEach(r=>counts.set(r.participantId,(counts.get(r.participantId)||0)+1));box.innerHTML=members.length?members.map(m=>`<span class="${(counts.get(m.id)||0)===0?'zero':''}"><b>${esc(m.name)}</b><strong>${counts.get(m.id)||0}回</strong></span>`).join(''):'<div class="empty-state">メンバー未登録</div>';}
+async function saveTeamSetupAction(action){
+  const t=getTeam(currentTeamNo);if(!t)return;const d=teamSetupDraft();
+  if(action==='submit'){
+    if(!d.teamName){toast('チーム名を入力してください');return;}if(d.runners.length<getLegCount()){toast(`全${getLegCount()}区間の走者を登録してください`);return;}
+    const dup=teamList().find(x=>String(x.teamNo)!==String(t.teamNo)&&String(x.teamName||'').trim()===d.teamName);if(dup&&!confirm(`「${d.teamName}」はチーム${dup.teamNo}と同じ名前です。このまま提出しますか？`))return;
+    const zero=d.members.filter(m=>!d.runners.some(r=>r.participantId===m.id));if(zero.length&&!confirm(`出走回数0回のメンバーがいます：${zero.map(x=>x.name).join('、')}\nこのまま提出しますか？`))return;
+  }
+  if(supabaseMode){const {data,error}=await sb.rpc('ekiden_update_team_setup',{p_team_no:String(t.teamNo),p_team_name:d.teamName,p_runners:d.runners,p_action:action});if(error||!data){console.error(error);toast(error?.message?.includes('function')?'Supabaseのv1.1.0パッチSQLを実行してください':'保存に失敗しました');return;}await refreshRemoteState();}
+  else {const nextStatus=action==='submit'?'submitted':action==='withdraw'?'draft':'draft';const next={...(state.teams||{}),[teamKey(t.teamNo)]:{...t,teamName:d.teamName,runners:d.runners,setupStatus:nextStatus,setupSubmittedAt:action==='submit'?syncedNow():null,setupUpdatedAt:syncedNow()}};queueWrite('teams',next);}
+  toast(action==='submit'?'本部へ出走登録を提出しました':action==='withdraw'?'提出を取り下げました':'下書きを保存しました');renderCurrent();
+}
+function printParticipantFlow(){
+  const cfg=state.settings||{},entry=cfg.ekidenEntryEnabled!==false?'必要に応じてアプリから参加申込・案内確認':'事前に案内された方法で参加登録・大会案内を確認',date=cfg.eventDate?formatShortDate(cfg.eventDate):'開催日未設定',assembly=cfg.assemblyTime||'時刻未設定',venue=cfg.venue||'会場未設定';const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}
+  w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>参加者向け大会フロー</title><style>@page{size:A4 portrait;margin:0}*{box-sizing:border-box}body{margin:0;background:#e9eef3;font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#17324a}.sheet{width:210mm;height:297mm;margin:0 auto;background:#fff;padding:13mm 14mm 10mm;overflow:hidden}.head{text-align:center;border-bottom:1.2mm solid #2b79b7;padding-bottom:5mm}.head h1{font-size:9mm;margin:0 0 2mm}.head p{margin:1mm;font-size:3.6mm}.timeline{margin-top:7mm;display:grid;gap:4mm}.phase{position:relative;border:0.45mm solid #c9d9e7;border-radius:5mm;padding:4.5mm 5mm 4.5mm 18mm;background:#fbfdff}.phase:before{position:absolute;left:4mm;top:4mm;width:10mm;height:10mm;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:900;font-size:5mm}.phase:nth-child(1):before{content:'1';background:#4b91d1}.phase:nth-child(2):before{content:'2';background:#ee9a39}.phase:nth-child(3):before{content:'3';background:#30a169}.phase:nth-child(4):before{content:'4';background:#8068c9}.phase h2{margin:0 0 2mm;font-size:5.2mm}.steps{display:flex;flex-wrap:wrap;align-items:center;gap:1.6mm;font-size:3.4mm;line-height:1.5}.step{background:#fff;border:.3mm solid #d3e0ea;border-radius:2.5mm;padding:2mm 2.5mm;font-weight:700}.arrow{color:#7591a8;font-weight:900}.note{margin-top:5mm;padding:4mm;background:#eef8ff;border-left:1.2mm solid #2b79b7;border-radius:2mm;font-size:3.4mm;line-height:1.65}.foot{text-align:right;margin-top:5mm;font-size:3mm;color:#6a7f91}@media print{body{background:#fff}}</style></head><body><section class="sheet"><div class="head"><h1>${esc(cfg.eventName||'駅伝大会')}　参加者の流れ</h1><p>${esc(date)}　集合 ${esc(assembly)}　会場 ${esc(venue)}</p><p>「いつ・何をするか」をこの1枚で確認してください</p></div><div class="timeline"><section class="phase"><h2>大会までの準備</h2><div class="steps"><span class="step">${esc(entry)}</span><span class="arrow">→</span><span class="step">持ち物・集合時刻を確認</span></div></section><section class="phase"><h2>大会当日・出走まで</h2><div class="steps"><span class="step">受付</span><span class="arrow">→</span><span class="step">紙でくじ引き</span><span class="arrow">→</span><span class="step">本部がチーム振分</span><span class="arrow">→</span><span class="step">チーム番号・コード受取</span><span class="arrow">→</span><span class="step">チーム名を相談</span><span class="arrow">→</span><span class="step">走順・出走回数をアプリ入力</span><span class="arrow">→</span><span class="step">本部へ提出</span><span class="arrow">→</span><span class="step">本部承認＝出走準備完了</span></div></section><section class="phase"><h2>出走中</h2><div class="steps"><span class="step">自分の区間を確認</span><span class="arrow">→</span><span class="step">前走者の状況確認</span><span class="arrow">→</span><span class="step">タスキ受渡し</span><span class="arrow">→</span><span class="step">複数回走る人は次の出走も確認</span></div></section><section class="phase"><h2>レース終了後</h2><div class="steps"><span class="step">記録確認</span><span class="arrow">→</span><span class="step">表彰</span><span class="arrow">→</span><span class="step">個人記録証・チーム記録賞</span><span class="arrow">→</span><span class="step">閉会・解散</span></div></section></div><div class="note"><b>チームでの登録について</b><br>同じ選手が複数区間を走っても構いません。全区間の走者を登録して「出走登録を提出」し、本部の承認を受けてください。承認後は「出走準備完了」と表示されます。</div><div class="foot">お問い合わせ：${esc(cfg.contact||'大会事務局')}</div></section><script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script></body></html>`);w.document.close();
+}
+
+document.getElementById('addParticipantBtn')?.addEventListener('click',addParticipantFromAdmin);
+document.getElementById('downloadParticipantCsvBtn')?.addEventListener('click',downloadParticipantCsvTemplate);
+document.getElementById('participantCsvInput')?.addEventListener('change',async e=>{const f=e.target.files?.[0];if(f)await importParticipantCsv(f);e.target.value='';});
+document.getElementById('exportParticipantCsvBtn')?.addEventListener('click',exportParticipantRosterCsv);
+document.getElementById('createTeamShellsBtn')?.addEventListener('click',createTeamShells);
+document.getElementById('printParticipantFlowBtn')?.addEventListener('click',printParticipantFlow);
+document.getElementById('saveTeamSetupDraftBtn')?.addEventListener('click',()=>saveTeamSetupAction('draft'));
+document.getElementById('submitTeamSetupBtn')?.addEventListener('click',()=>saveTeamSetupAction('submit'));
+document.getElementById('withdrawTeamSetupBtn')?.addEventListener('click',()=>saveTeamSetupAction('withdraw'));
+document.getElementById('openTeamTimerBtn')?.addEventListener('click',()=>go('team-timer'));
+document.getElementById('teamSetupLogoutBtn')?.addEventListener('click',async()=>{await releaseCurrentLock();go('top');});
+
 // ---------- v1.0 production readiness / backup ----------
 function productionReadiness(){
   const cfg=state.settings||{},prod=cfg.production||{},ds=courseDistanceSummary();
@@ -1291,6 +1419,7 @@ function productionReadiness(){
     {key:'entry',label:'駅伝申込',ok:cfg.ekidenEntryEnabled===false||!!cfg.entryDeadline||cfg.entryOpen===false,detail:cfg.ekidenEntryEnabled===false?'アプリ申込未使用':cfg.entryOpen?(cfg.entryDeadline||'未設定'):'受付停止中'},
     {key:'course',label:'区間数・区間距離',ok:getLegCount()>0&&ds.complete,detail:`${getLegCount()}区間 / 距離 ${ds.setCount}/${getLegCount()}区間設定`},
     {key:'teams',label:'チーム登録',ok:teamList().length>0,detail:`${teamList().length}チーム`},
+    {key:'team-ready',label:'当日出走準備',ok:teamList().length>0&&teamList().every(isTeamReadyForRace),detail:`${teamList().filter(isTeamReadyForRace).length}/${teamList().length}チーム 承認済`},
     {key:'codes',label:'管理者・計測係コード',ok:!!prod.codesConfirmed,detail:prod.codesConfirmed?'変更済み確認':'初期コードから変更したか未確認'},
     {key:'awards',label:'表彰設定',ok:Number(state.awards?.teamTopN||0)>0,detail:`チーム上位${Number(state.awards?.teamTopN||3)}位`},
     {key:'certificate',label:'証書・発行者設定',ok:!!String(certificateConfig().issuerName||'').trim(),detail:certificateConfig().issuerName||'未設定'},
@@ -1326,7 +1455,7 @@ async function restoreBackupFile(file){
   if(supabaseMode&&supabaseReady){const {error}=await sb.rpc('ekiden_prepare_new_event');if(error){console.error(error);toast('復元前の端末セッション整理に失敗しました');return;}}
   privateTeamCodes={};if(!(await purgeCurrentEventRows())){toast('現在大会データの整理に失敗しました');return;}
   const incoming=normalizeState(payload.state);incoming.eventArchives=state.eventArchives||{};incoming.credentials=state.credentials||freshState().credentials;incoming.locks={operators:{},teams:{}};incoming.meta={...incoming.meta,version:100};
-  const roots=['meta','settings','applications','funRunEntries','teams','officialMeasurements','teamMeasurements','adoptions','overrides','locks','notices','awards'];roots.forEach(k=>queueWrite(k,incoming[k]));
+  const roots=['meta','settings','applications','participants','funRunEntries','teams','officialMeasurements','teamMeasurements','adoptions','overrides','locks','notices','awards'];roots.forEach(k=>queueWrite(k,incoming[k]));
   if(supabaseMode){for(const [no,code] of Object.entries(payload.teamCodes||{})){if(code)await setTeamSecret(no,code);}}
   toast('バックアップを復元しました。同期完了を確認してください');
 }
@@ -1335,12 +1464,13 @@ function renderAdmin(){
   const passes=computedPasses();document.getElementById('adminTeamCount').textContent=teamList().length;document.getElementById('adminLegCount').textContent=getLegCount();document.getElementById('adminPassCount').textContent=passes.length;
   const pill=document.getElementById('raceStatusPill');pill.textContent=statusLabel();pill.className='status-pill '+(state.meta.raceStatus==='running'?'running':state.meta.raceStatus==='finished'?'finished':'');
   document.getElementById('startRaceBtn').disabled=state.meta.raceStatus==='running';document.getElementById('finishRaceBtn').disabled=state.meta.raceStatus!=='running';
-  renderEventSettings();renderEntryQr();renderFunRunQr();renderApplications();renderFunRunAdmin();renderTeamManagement();
+  renderEventSettings();renderEntryQr();renderFunRunQr();renderApplications();renderFunRunAdmin();renderTeamManagement();renderParticipantRosterAdmin();renderTeamFormationAdmin();renderTeamSetupStatusAdmin();
   renderTeamCodes();renderAdminPassLog();renderRawOfficialLog();renderTeamBackupLog();renderNoticeBoardAdmin();renderAwardsAdmin();renderCertificateSettings();renderEventManager();renderSyncStatus();renderProductionChecklist();
 }
 document.getElementById('createNewEventBtn')?.addEventListener('click',()=>createNewAnnualEvent());
 document.getElementById('startRaceBtn').addEventListener('click',()=>{
   if(!teamList().length&&!confirm('チーム登録がありません。このまま開始しますか？'))return;
+  const notReady=teamList().filter(t=>!isTeamReadyForRace(t));if(notReady.length&&!confirm(`出走準備未完了のチームが${notReady.length}チームあります。\n${notReady.map(t=>`チーム${t.teamNo} ${t.teamName||''}`).join('\n')}\n\nこのまま開始しますか？`))return;
   const ready=productionReadiness();if(!ready.complete&&!confirm(`本番前チェックが ${ready.done}/${ready.items.length} 項目です。未完了項目がありますが、計測を開始しますか？`))return;
   if(!confirm('全チーム一斉スタートとして計測を開始します。開始時刻はこの操作で確定します。よろしいですか？'))return;
   queueWrite('meta',{...state.meta,raceStatus:'running',startAt:syncedNow(),finishAt:null});toast('一斉スタートしました');
@@ -1411,7 +1541,7 @@ function clearRaceMeasurements(){queueWrite('officialMeasurements',{});queueWrit
 // ---------- Official timer ----------
 function renderTimer(){
   document.getElementById('operatorLabel').textContent=`計測係 ${currentOperator||'-'}`;document.getElementById('racePhaseLabel').textContent=statusLabel();document.getElementById('timerNote').textContent=state.meta.raceStatus==='running'?'接近するチームを声かけで押し分けてください。複数人の計測値は自動統合されます。':state.meta.raceStatus==='finished'?'競技は終了しています。':'管理者が一斉スタートを押すと計測できます。';
-  const wrap=document.getElementById('teamButtons'),teams=teamList();if(!teams.length)wrap.innerHTML='<div class="empty-state" style="grid-column:1/-1">チームが未登録です。</div>';else wrap.innerHTML=teams.map(t=>{const leg=teamProgress(t.teamNo)+1,count=getLegCount(),runner=(t.runners||[]).find(r=>Number(r.leg)===leg),runnerName=runner?.name||'走者未登録',dist=leg>count?'':legDistanceLabel(leg);return `<button class="team-btn ${leg>count?'finished':''}" style="--team-color:${teamColor(t.teamNo)}" data-team="${esc(t.teamNo)}" ${state.meta.raceStatus!=='running'||leg>count?'disabled':''}><strong>${esc(t.teamNo)}</strong><span class="team-name">${esc(t.teamName)}</span><span class="leg">${leg>count?'完走':`${legLabel(leg)}${dist?`（${esc(dist)}）`:''}`}</span><span class="runner">${leg>count?'—':esc(runnerName)}</span></button>`;}).join('');wrap.querySelectorAll('[data-team]').forEach(b=>b.addEventListener('click',()=>recordOfficialMeasurement(b.dataset.team)));renderTimerLog();
+  const wrap=document.getElementById('teamButtons'),teams=teamList().filter(isTeamReadyForRace);if(!teams.length)wrap.innerHTML='<div class="empty-state" style="grid-column:1/-1">出走準備完了のチームがありません。</div>';else wrap.innerHTML=teams.map(t=>{const leg=teamProgress(t.teamNo)+1,count=getLegCount(),runner=(t.runners||[]).find(r=>Number(r.leg)===leg),runnerName=runner?.name||'走者未登録',dist=leg>count?'':legDistanceLabel(leg);return `<button class="team-btn ${leg>count?'finished':''}" style="--team-color:${teamColor(t.teamNo)}" data-team="${esc(t.teamNo)}" ${state.meta.raceStatus!=='running'||leg>count?'disabled':''}><strong>${esc(t.teamNo)}</strong><span class="team-name">${esc(t.teamName)}</span><span class="leg">${leg>count?'完走':legLabel(leg)}</span><span class="runner">${leg>count?'—':esc(runnerName)}</span></button>`;}).join('');wrap.querySelectorAll('[data-team]').forEach(b=>b.addEventListener('click',()=>recordOfficialMeasurement(b.dataset.team)));renderTimerLog();
 }
 function recordOfficialMeasurement(teamNo){
   if(state.meta.raceStatus!=='running'||!currentOperator)return;const t=getTeam(teamNo);if(!t)return;const leg=teamProgress(t.teamNo)+1,runner=(t.runners||[]).find(r=>Number(r.leg)===leg);const id=makeId('om'),rec={id,teamNo:String(t.teamNo),teamName:t.teamName,leg,runnerName:runner?.name||'',operator:currentOperator,at:syncedNow(),localAt:Date.now(),deviceId:DEVICE_ID,status:'active'};queueWrite(`officialMeasurements/${id}`,rec);toast(`${t.teamName} ${runner?.name?`／${runner.name}`:''} を記録`);
@@ -1433,9 +1563,9 @@ document.getElementById('teamLogoutBtn').addEventListener('click',async()=>{awai
 // ---------- Participant ----------
 function renderParticipant(){
   renderParticipantNotices();renderParticipantFormalResults();
-  const ranking=teamList().map(t=>({team:t,legs:teamProgress(t.teamNo),total:teamTotal(t.teamNo),passes:passesForTeam(t.teamNo)})).sort((a,b)=>b.legs-a.legs||((a.total??Infinity)-(b.total??Infinity))||naturalCompare(a.team.teamNo,b.team.teamNo));
+  const ranking=teamList().filter(isTeamReadyForRace).map(t=>({team:t,legs:teamProgress(t.teamNo),total:teamTotal(t.teamNo),passes:passesForTeam(t.teamNo)})).sort((a,b)=>b.legs-a.legs||((a.total??Infinity)-(b.total??Infinity))||naturalCompare(a.team.teamNo,b.team.teamNo));
   const el=document.getElementById('participantTeamList'); if(!el)return;
-  if(!ranking.length){el.innerHTML='<div class="empty-state">まだチームが登録されていません。</div>';return;}
+  if(!ranking.length){el.innerHTML='<div class="empty-state">出走準備完了のチームはまだありません。</div>';return;}
   el.innerHTML=ranking.map((r,i)=>{
     const progress=r.legs===0?'未通過':r.legs>=getLegCount()?'FINISH':`第${r.legs}区間`;
     const records=r.passes.length?r.passes.map(p=>{const runner=runnerFor(p.teamNo,p.leg)||{};return `<div class="team-record-row"><span class="record-leg">${esc(legLabel(p.leg))}</span><span class="record-runner">${esc(runner.name||'走者未登録')}</span><span class="record-lap">${fmtClock(lapTime(p))}</span><span class="record-total">累積 ${state.meta.startAt?fmtClock(p.officialAt-state.meta.startAt):'--:--'}</span></div>`;}).join(''):'<div class="team-record-empty">まだ通過記録はありません。</div>';
@@ -1473,7 +1603,7 @@ document.getElementById('resetBtn').addEventListener('click',async()=>{
   if(supabaseMode&&supabaseReady){const {error}=await sb.rpc('ekiden_prepare_new_event');if(error){console.error('ekiden_prepare_new_event failed',error);const msg=String(error.message||error.details||'').slice(0,120);toast(`端末セッションの整理に失敗しました${msg?`：${msg}`:''}`);return;}}privateTeamCodes={};
   if(!(await purgeCurrentEventRows())){toast('現在大会データの整理に失敗しました');return;}
   const f=freshState(),keep={eventId:currentEventId(),eventYear:currentEventYear(),eventCreatedAt:state.meta?.eventCreatedAt||syncedNow()};
-  queueWrite('meta',{...f.meta,...keep,version:100});queueWrite('settings',f.settings);queueWrite('applications',{});queueWrite('funRunEntries',{});queueWrite('teams',{});queueWrite('officialMeasurements',{});queueWrite('teamMeasurements',{});queueWrite('adoptions',{});queueWrite('overrides',{});queueWrite('locks',f.locks);queueWrite('notices',{});queueWrite('awards',f.awards);toast('現在大会を初期化しました');
+  queueWrite('meta',{...f.meta,...keep,version:100});queueWrite('settings',f.settings);queueWrite('applications',{});queueWrite('participants',{});queueWrite('funRunEntries',{});queueWrite('teams',{});queueWrite('officialMeasurements',{});queueWrite('teamMeasurements',{});queueWrite('adoptions',{});queueWrite('overrides',{});queueWrite('locks',f.locks);queueWrite('notices',{});queueWrite('awards',f.awards);toast('現在大会を初期化しました');
 });
 document.getElementById('exportResultsBtn').addEventListener('click',()=>{
   const out=[['team_no','team_name','leg','distance_km','runner_name','sex','age_group','lap_time','total_time','source']];computedPasses().sort((a,b)=>naturalCompare(a.teamNo,b.teamNo)||a.leg-b.leg).forEach(p=>{const r=runnerFor(p.teamNo,p.leg)||{};out.push([p.teamNo,p.teamName,p.leg,getLegDistance(p.leg)??'',r.name||'',r.sex||'',normalizeAgeGroup(r.ageGroup,r.age),fmtClock(lapTime(p)),fmtClock(p.officialAt-state.meta.startAt),p.source]);});downloadText('\uFEFF'+out.map(r=>r.map(csvEscape).join(',')).join('\r\n'),'ekiden_results_v1.csv','text/csv;charset=utf-8');
@@ -1490,12 +1620,12 @@ window.addEventListener('storage',e=>{if(supabaseMode)return;if(e.key===STORAGE_
 window.addEventListener('beforeunload',()=>{});
 
 renderElapsed();renderSyncStatus();initSupabase();
-const initialParams=new URLSearchParams(location.search),initialScreen=initialParams.get('screen');if(initialScreen==='entry')go('entry');else if(initialScreen==='funrun')go('funrun-entry');else if(initialScreen==='timer-login'){go('timer-login');if(initialParams.get('role')==='team')setTimeout(()=>document.querySelector('[data-login-tab="team"]')?.click(),0);}else renderTopStatus();
+const initialParams=new URLSearchParams(location.search),initialScreen=initialParams.get('screen');if(initialScreen==='entry')go('entry');else if(initialScreen==='funrun')go('funrun-entry');else if(initialScreen==='timer-login'){go('timer-login');if(initialParams.get('role')==='team')setTimeout(()=>{document.querySelector('[data-login-tab="team"]')?.click();const no=document.getElementById('teamLoginNo');if(no&&initialParams.get('team'))no.value=initialParams.get('team');},0);}else renderTopStatus();
 
 
 // ---------- 管理画面カテゴリタブ (v1.0.7) ----------
 const ADMIN_TAB_KEY='ekiden_admin_category_v1';
-const ADMIN_TAB_CAPTIONS={overview:'大会状況・同期状態・本番前チェック',settings:'年度切替・アクセスコード・大会設定',entries:'申込受付・ファンラン・チーム登録・QR',results:'正式結果・表彰設定・表彰状・記録証・ファンランメダル',timing:'計測コード・正式通過・生計測ログ・参考計測',notices:'参加者向けのお知らせを作成・管理',data:'バックアップ・CSV出力・テスト・初期化'};
+const ADMIN_TAB_CAPTIONS={overview:'大会状況・同期状態・本番前チェック',settings:'年度切替・アクセスコード・大会設定',entries:'申込受付・ファンラン・従来方式のチーム登録・QR',dayprep:'事前参加者名簿・当日チーム編成・各チーム出走登録・本部承認',results:'正式結果・表彰設定・表彰状・記録証・ファンランメダル',timing:'計測コード・正式通過・生計測ログ・参考計測',notices:'参加者向けのお知らせを作成・管理',data:'バックアップ・CSV出力・テスト・初期化'};
 function setAdminCategoryTab(tab,save=true){const valid=ADMIN_TAB_CAPTIONS[tab]?tab:'overview';document.querySelectorAll('.admin-category-tab').forEach(btn=>{const active=btn.dataset.adminTab===valid;btn.classList.toggle('active',active);btn.setAttribute('aria-selected',active?'true':'false');});document.querySelectorAll('.admin-tab-panel').forEach(panel=>panel.classList.toggle('admin-tab-visible',panel.dataset.adminCategory===valid));const caption=document.getElementById('adminTabCaption');if(caption)caption.textContent=ADMIN_TAB_CAPTIONS[valid];if(save){try{localStorage.setItem(ADMIN_TAB_KEY,valid);}catch(e){}}}
 function initAdminCategoryTabs(){const tabs=document.getElementById('adminCategoryTabs');if(!tabs)return;tabs.querySelectorAll('.admin-category-tab').forEach(btn=>btn.addEventListener('click',()=>setAdminCategoryTab(btn.dataset.adminTab)));let saved='overview';try{saved=localStorage.getItem(ADMIN_TAB_KEY)||'overview';}catch(e){}setAdminCategoryTab(saved,false);}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initAdminCategoryTabs);else initAdminCategoryTabs();
