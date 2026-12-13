@@ -8,7 +8,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234', A:'1111', B:'2222', C:'3333' };
-const APP_VERSION='1.1.0';
+const APP_VERSION='1.1.2';
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
   6:'#F6AAD2',7:'#88E2DB',8:'#F3B180',9:'#A5BDF3',10:'#D2E58A'
@@ -1286,7 +1286,7 @@ document.getElementById('exportApplicationsBtn').addEventListener('click',()=>{
 });
 
 
-// ---------- v1.1.0 participant roster / lottery team setup ----------
+// ---------- v1.1.1 participant roster / lottery team setup ----------
 function participantRosterList(){return Object.values(state.participants||{}).filter(Boolean).sort((a,b)=>naturalCompare(a.name,b.name)||naturalCompare(a.id,b.id));}
 function teamMembers(t){
   if(Array.isArray(t?.members))return t.members;
@@ -1329,7 +1329,7 @@ function renderParticipantRosterAdmin(){
   if(badge)badge.textContent=`${rows.length}人`;
   const teams=teamList();
   if(!rows.length){el.innerHTML='<div class="empty-state">参加者名簿はまだありません。CSVまたは上の入力欄から登録してください。</div>';return;}
-  el.innerHTML=`<table class="data-table participant-roster-table"><thead><tr><th>氏名</th><th>性別</th><th>表彰区分</th><th>くじ引き後の所属</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input data-part-name="${esc(p.id)}" value="${esc(p.name||'')}" /></td><td><select data-part-sex="${esc(p.id)}"><option value="">未設定</option>${['男','女','回答しない'].map(v=>`<option ${p.sex===v?'selected':''}>${v}</option>`).join('')}</select></td><td><select data-part-group="${esc(p.id)}"><option value="">未設定</option>${AGE_GROUPS.map(v=>`<option ${p.ageGroup===v?'selected':''}>${esc(v)}</option>`).join('')}</select></td><td><select data-part-team="${esc(p.id)}"><option value="">未所属</option>${teams.map(t=>`<option value="${esc(t.teamNo)}" ${String(p.teamNo||'')===String(t.teamNo)?'selected':''}>チーム${esc(t.teamNo)}${t.teamName?` ${esc(t.teamName)}`:''}</option>`).join('')}</select></td><td><label class="compact-check"><input type="checkbox" data-part-absent="${esc(p.id)}" ${p.absent?'checked':''}/> 欠席</label></td><td><button class="tiny-btn red" data-delete-participant="${esc(p.id)}">削除</button></td></tr>`).join('')}</tbody></table>`;
+  el.innerHTML=`<table class="data-table participant-roster-table"><thead><tr><th>氏名</th><th>性別</th><th>年齢区分</th><th>くじ引き後の所属</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input data-part-name="${esc(p.id)}" value="${esc(p.name||'')}" /></td><td><select data-part-sex="${esc(p.id)}"><option value="">未設定</option>${['男','女','回答しない'].map(v=>`<option ${p.sex===v?'selected':''}>${v}</option>`).join('')}</select></td><td><select data-part-group="${esc(p.id)}"><option value="">未設定</option>${AGE_GROUPS.map(v=>`<option ${p.ageGroup===v?'selected':''}>${esc(v)}</option>`).join('')}</select></td><td><select data-part-team="${esc(p.id)}"><option value="">未所属</option>${teams.map(t=>`<option value="${esc(t.teamNo)}" ${String(p.teamNo||'')===String(t.teamNo)?'selected':''}>チーム${esc(t.teamNo)}${t.teamName?` ${esc(t.teamName)}`:''}</option>`).join('')}</select></td><td><label class="compact-check"><input type="checkbox" data-part-absent="${esc(p.id)}" ${p.absent?'checked':''}/> 欠席</label></td><td><button class="tiny-btn red" data-delete-participant="${esc(p.id)}">削除</button></td></tr>`).join('')}</tbody></table>`;
   el.querySelectorAll('[data-part-name]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partName,{name:x.value.trim()})));
   el.querySelectorAll('[data-part-sex]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partSex,{sex:x.value})));
   el.querySelectorAll('[data-part-group]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partGroup,{ageGroup:x.value})));
@@ -1342,14 +1342,68 @@ function addParticipantFromAdmin(){
   const id=makeId('p'),row={id,name,sex:document.getElementById('participantSexInput')?.value||'',ageGroup:document.getElementById('participantGroupInput')?.value||'',teamNo:'',absent:false,createdAt:syncedNow(),updatedAt:syncedNow()};
   queueWrite('participants',{...(state.participants||{}),[id]:row});document.getElementById('participantNameInput').value='';toast('参加者を追加しました');
 }
-function downloadParticipantCsvTemplate(){downloadText('\uFEFFparticipant_name,sex,age_group\n山田 太郎,男,中学生\n佐藤 花子,女,一般（30歳～）\n','ekiden_participant_roster_template.csv','text/csv;charset=utf-8');}
-async function importParticipantCsv(file){
-  if(!file)return;const lines=parseCsv((await file.text()).replace(/^\uFEFF/,''));if(lines.length<2){toast('参加者データがありません');return;}
-  const headers=lines[0].map(x=>x.trim()),nameIdx=headers.indexOf('participant_name'),sexIdx=headers.indexOf('sex'),groupIdx=headers.indexOf('age_group');if(nameIdx<0){toast('participant_name列が必要です');return;}
-  const next={...(state.participants||{})};let added=0;lines.slice(1).filter(r=>r.some(v=>String(v).trim())).forEach(r=>{const name=String(r[nameIdx]||'').trim();if(!name)return;const id=makeId('p');next[id]={id,name,sex:sexIdx>=0?String(r[sexIdx]||'').trim():'',ageGroup:groupIdx>=0?(AGE_GROUPS.includes(String(r[groupIdx]||'').trim())?String(r[groupIdx]||'').trim():''):'',teamNo:'',absent:false,createdAt:syncedNow(),updatedAt:syncedNow()};added++;});
-  queueWrite('participants',next);toast(`${added}人を参加者名簿に追加しました`);
+function downloadParticipantCsvTemplate(){downloadText('\uFEFF氏名,性別,年齢区分\n山田 太郎,男,中学生\n佐藤 花子,女,一般（30歳～）\n','ekiden_participant_roster_template.csv','text/csv;charset=utf-8');}
+function downloadParticipantExcelTemplate(){const a=document.createElement('a');a.href='assets/templates/参加者名簿入力テンプレート.xlsx';a.download='参加者名簿入力テンプレート.xlsx';document.body.appendChild(a);a.click();a.remove();}
+function participantHeaderIndex(headers,candidates){for(const c of candidates){const i=headers.indexOf(c);if(i>=0)return i;}return -1;}
+function participantRowsFromGrid(lines){
+  if(!lines||lines.length<2)throw new Error('参加者データがありません');
+  const headers=lines[0].map(x=>String(x??'').trim());
+  const nameIdx=participantHeaderIndex(headers,['氏名','参加者氏名','participant_name']);
+  const sexIdx=participantHeaderIndex(headers,['性別','sex']);
+  const groupIdx=participantHeaderIndex(headers,['年齢区分','表彰区分','age_group']);
+  if(nameIdx<0)throw new Error('「氏名」列が必要です');
+  return lines.slice(1).filter(r=>Array.isArray(r)&&r.some(v=>String(v??'').trim())).map(r=>({
+    name:String(r[nameIdx]??'').trim(),
+    sex:sexIdx>=0?String(r[sexIdx]??'').trim():'',
+    ageGroup:groupIdx>=0?String(r[groupIdx]??'').trim():''
+  })).filter(r=>r.name);
 }
-function exportParticipantRosterCsv(){const out=[['participant_id','participant_name','sex','age_group','team_no','absent']];participantRosterList().forEach(p=>out.push([p.id,p.name||'',p.sex||'',p.ageGroup||'',p.teamNo||'',p.absent?'yes':'no']));downloadText('\uFEFF'+out.map(r=>r.map(csvEscape).join(',')).join('\r\n'),'ekiden_participant_roster.csv','text/csv;charset=utf-8');}
+async function importParticipantFile(file){
+  if(!file)return;let rows=[];
+  try{
+    const ext=String(file.name||'').toLowerCase();
+    if(ext.endsWith('.xlsx')||ext.endsWith('.xls')){
+      if(!window.XLSX)throw new Error('Excel読込ライブラリを読み込めませんでした');
+      const buf=await file.arrayBuffer(),wb=window.XLSX.read(buf,{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]];
+      rows=participantRowsFromGrid(window.XLSX.utils.sheet_to_json(ws,{header:1,defval:''}));
+    }else{
+      rows=participantRowsFromGrid(parseCsv((await file.text()).replace(/^\uFEFF/,'')));
+    }
+  }catch(e){toast(e?.message||'参加者ファイルを読み込めませんでした');return;}
+  const validSex=new Set(['','男','女','回答しない']),next={...(state.participants||{})};let added=0,adjusted=0;
+  rows.forEach(r=>{const id=makeId('p'),sex=validSex.has(r.sex)?r.sex:'',ageGroup=AGE_GROUPS.includes(r.ageGroup)?r.ageGroup:'';if(sex!==r.sex||ageGroup!==r.ageGroup)adjusted++;next[id]={id,name:r.name,sex,ageGroup,teamNo:'',absent:false,createdAt:syncedNow(),updatedAt:syncedNow()};added++;});
+  queueWrite('participants',next);toast(`${added}人を参加者名簿に追加しました${adjusted?`（選択肢外の値 ${adjusted}件は未設定にしました）`:''}`);
+}
+function exportParticipantRosterCsv(){const out=[['参加者ID','氏名','性別','年齢区分','チーム番号','欠席']];participantRosterList().forEach(p=>out.push([p.id,p.name||'',p.sex||'',p.ageGroup||'',p.teamNo||'',p.absent?'はい':'いいえ']));downloadText('\uFEFF'+out.map(r=>r.map(csvEscape).join(',')).join('\r\n'),'ekiden_participant_roster.csv','text/csv;charset=utf-8');}
+async function clearParticipantRosterOnly(){
+  const rows=participantRosterList();if(!rows.length){toast('参加者名簿はすでに空です');return;}
+  if(hasAnyRaceMeasurement()){toast('計測記録があるため、参加者名簿だけの削除はできません。記録を保護するため現在大会の初期化を使用してください');return;}
+  if(supabaseMode&&!supabaseConnected){toast('SupabaseがONLINEのときに削除してください');return;}
+  if(supabaseMode&&pendingQueue.length){toast('未送信データの同期完了後に削除してください');return;}
+  const assigned=rows.filter(p=>p.teamNo&&!p.absent).length;
+  const msg=`参加者名簿 ${rows.length}人をすべて削除しますか？${assigned?`\nうち${assigned}人はチームに振り分け済みです。所属・走順の割当も解除されます。`:''}\n\n大会設定・チーム枠・アクセスコード・申込・ファンランは残ります。`;
+  if(!confirm(msg))return;
+  if(prompt('誤操作防止のため「名簿削除」と入力してください。')!=='名簿削除'){toast('削除を中止しました');return;}
+  const nextTeams=structuredClone(state.teams||{}),now=syncedNow();
+  Object.values(nextTeams).forEach(t=>{
+    if(!t||!(Array.isArray(t.members)||t.source==='lottery'))return;
+    t.members=[];t.runners=[];t.setupStatus='formed';t.setupSubmittedAt=null;t.setupApprovedAt=null;t.setupReturnReason='';t.setupUpdatedAt=now;
+  });
+  try{
+    if(supabaseMode){
+      if(!supabaseReady||!sb)throw new Error('Supabaseに接続できていません');
+      let r=await sb.from('ekiden_kv').delete().eq('path','participants');if(r.error)throw r.error;
+      r=await sb.from('ekiden_kv').delete().like('path','participants/%');if(r.error)throw r.error;
+      r=await sb.from('ekiden_kv').upsert({path:'participants',value:{},updated_at:new Date().toISOString()},{onConflict:'path'});if(r.error)throw r.error;
+      r=await sb.from('ekiden_kv').delete().like('path','teams/%');if(r.error)throw r.error;
+      r=await sb.from('ekiden_kv').upsert({path:'teams',value:sanitizeRemoteValue('teams',nextTeams),updated_at:new Date().toISOString()},{onConflict:'path'});if(r.error)throw r.error;
+    }
+    state.participants={};state.teams=nextTeams;saveLocalSnapshot();renderCurrent();
+    toast(`参加者名簿 ${rows.length}人を削除しました`);
+  }catch(err){console.error(err);toast(`参加者名簿の削除に失敗しました：${err?.message||err}`);if(supabaseMode)await refreshRemoteState();}
+}
+document.getElementById('clearParticipantRosterBtn')?.addEventListener('click',clearParticipantRosterOnly);
+document.getElementById('clearParticipantRosterBtnMirror')?.addEventListener('click',clearParticipantRosterOnly);
 async function createTeamShells(){
   const count=Math.max(1,Math.min(30,Number(document.getElementById('teamShellCount')?.value)||1));const next={...(state.teams||{})};let created=0;
   for(let n=1;n<=count;n++){const no=String(n);if(getTeam(no))continue;const code=randomNumericCode();const team={teamNo:no,teamName:'',members:[],runners:[],setupStatus:'formed',source:'lottery',createdAt:syncedNow(),setupUpdatedAt:syncedNow()};if(!supabaseMode)team.accessCode=code;if(supabaseMode&&!(await setTeamSecret(no,code)))return;next[teamKey(no)]=team;created++;}
@@ -1400,7 +1454,8 @@ function printParticipantFlow(){
 
 document.getElementById('addParticipantBtn')?.addEventListener('click',addParticipantFromAdmin);
 document.getElementById('downloadParticipantCsvBtn')?.addEventListener('click',downloadParticipantCsvTemplate);
-document.getElementById('participantCsvInput')?.addEventListener('change',async e=>{const f=e.target.files?.[0];if(f)await importParticipantCsv(f);e.target.value='';});
+document.getElementById('downloadParticipantExcelBtn')?.addEventListener('click',downloadParticipantExcelTemplate);
+document.getElementById('participantCsvInput')?.addEventListener('change',async e=>{const f=e.target.files?.[0];if(f)await importParticipantFile(f);e.target.value='';});
 document.getElementById('exportParticipantCsvBtn')?.addEventListener('click',exportParticipantRosterCsv);
 document.getElementById('createTeamShellsBtn')?.addEventListener('click',createTeamShells);
 document.getElementById('printParticipantFlowBtn')?.addEventListener('click',printParticipantFlow);
