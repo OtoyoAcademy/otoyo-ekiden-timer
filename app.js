@@ -8,7 +8,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234', A:'1111', B:'2222', C:'3333' };
-const APP_VERSION='1.1.2';
+const APP_VERSION='1.1.3';
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
   6:'#F6AAD2',7:'#88E2DB',8:'#F3B180',9:'#A5BDF3',10:'#D2E58A'
@@ -1328,7 +1328,7 @@ function renderParticipantRosterAdmin(){
   const rows=participantRosterList(),el=document.getElementById('participantRosterList'),badge=document.getElementById('participantRosterCount');if(!el)return;
   if(badge)badge.textContent=`${rows.length}人`;
   const teams=teamList();
-  if(!rows.length){el.innerHTML='<div class="empty-state">参加者名簿はまだありません。CSVまたは上の入力欄から登録してください。</div>';return;}
+  if(!rows.length){el.innerHTML='<div class="empty-state">参加者名簿はまだありません。Excelまたは上の入力欄から登録してください。</div>';return;}
   el.innerHTML=`<table class="data-table participant-roster-table"><thead><tr><th>氏名</th><th>性別</th><th>年齢区分</th><th>くじ引き後の所属</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input data-part-name="${esc(p.id)}" value="${esc(p.name||'')}" /></td><td><select data-part-sex="${esc(p.id)}"><option value="">未設定</option>${['男','女','回答しない'].map(v=>`<option ${p.sex===v?'selected':''}>${v}</option>`).join('')}</select></td><td><select data-part-group="${esc(p.id)}"><option value="">未設定</option>${AGE_GROUPS.map(v=>`<option ${p.ageGroup===v?'selected':''}>${esc(v)}</option>`).join('')}</select></td><td><select data-part-team="${esc(p.id)}"><option value="">未所属</option>${teams.map(t=>`<option value="${esc(t.teamNo)}" ${String(p.teamNo||'')===String(t.teamNo)?'selected':''}>チーム${esc(t.teamNo)}${t.teamName?` ${esc(t.teamName)}`:''}</option>`).join('')}</select></td><td><label class="compact-check"><input type="checkbox" data-part-absent="${esc(p.id)}" ${p.absent?'checked':''}/> 欠席</label></td><td><button class="tiny-btn red" data-delete-participant="${esc(p.id)}">削除</button></td></tr>`).join('')}</tbody></table>`;
   el.querySelectorAll('[data-part-name]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partName,{name:x.value.trim()})));
   el.querySelectorAll('[data-part-sex]').forEach(x=>x.addEventListener('change',()=>updateParticipantRecord(x.dataset.partSex,{sex:x.value})));
@@ -1342,8 +1342,18 @@ function addParticipantFromAdmin(){
   const id=makeId('p'),row={id,name,sex:document.getElementById('participantSexInput')?.value||'',ageGroup:document.getElementById('participantGroupInput')?.value||'',teamNo:'',absent:false,createdAt:syncedNow(),updatedAt:syncedNow()};
   queueWrite('participants',{...(state.participants||{}),[id]:row});document.getElementById('participantNameInput').value='';toast('参加者を追加しました');
 }
-function downloadParticipantCsvTemplate(){downloadText('\uFEFF氏名,性別,年齢区分\n山田 太郎,男,中学生\n佐藤 花子,女,一般（30歳～）\n','ekiden_participant_roster_template.csv','text/csv;charset=utf-8');}
-function downloadParticipantExcelTemplate(){const a=document.createElement('a');a.href='assets/templates/参加者名簿入力テンプレート.xlsx';a.download='参加者名簿入力テンプレート.xlsx';document.body.appendChild(a);a.click();a.remove();}
+// Keep the original validated workbook embedded: no network request or external library is needed to download it.
+const PARTICIPANT_XLSX_MIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const PARTICIPANT_TEMPLATE_BASE64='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';
+function downloadParticipantWorkbook(bytes,filename){
+  const url=URL.createObjectURL(new Blob([bytes],{type:PARTICIPANT_XLSX_MIME}));
+  const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);
+  try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+}
+function downloadParticipantExcelTemplate(){
+  try{const bytes=Uint8Array.from(atob(PARTICIPANT_TEMPLATE_BASE64),c=>c.charCodeAt(0));downloadParticipantWorkbook(bytes,'参加者名簿入力テンプレート.xlsx');}
+  catch(e){console.error(e);toast('テンプレートをダウンロードできませんでした。ページを再読み込みしてください。');}
+}
 function participantHeaderIndex(headers,candidates){for(const c of candidates){const i=headers.indexOf(c);if(i>=0)return i;}return -1;}
 function participantRowsFromGrid(lines){
   if(!lines||lines.length<2)throw new Error('参加者データがありません');
@@ -1362,19 +1372,28 @@ async function importParticipantFile(file){
   if(!file)return;let rows=[];
   try{
     const ext=String(file.name||'').toLowerCase();
-    if(ext.endsWith('.xlsx')||ext.endsWith('.xls')){
-      if(!window.XLSX)throw new Error('Excel読込ライブラリを読み込めませんでした');
-      const buf=await file.arrayBuffer(),wb=window.XLSX.read(buf,{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]];
-      rows=participantRowsFromGrid(window.XLSX.utils.sheet_to_json(ws,{header:1,defval:''}));
-    }else{
-      rows=participantRowsFromGrid(parseCsv((await file.text()).replace(/^\uFEFF/,'')));
-    }
+    if(!ext.endsWith('.xlsx'))throw new Error('Excel（.xlsx）形式のファイルを選択してください');
+    if(!window.XLSX)throw new Error('Excel読込ライブラリを読み込めませんでした。通信を確認し、ページを再読み込みしてください。');
+    const buf=await file.arrayBuffer(),wb=window.XLSX.read(buf,{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]];
+    if(!ws)throw new Error('Excelに入力シートがありません');
+    rows=participantRowsFromGrid(window.XLSX.utils.sheet_to_json(ws,{header:1,defval:''}));
+    if(!rows.length)throw new Error('氏名が入力された参加者がいません');
   }catch(e){toast(e?.message||'参加者ファイルを読み込めませんでした');return;}
   const validSex=new Set(['','男','女','回答しない']),next={...(state.participants||{})};let added=0,adjusted=0;
   rows.forEach(r=>{const id=makeId('p'),sex=validSex.has(r.sex)?r.sex:'',ageGroup=AGE_GROUPS.includes(r.ageGroup)?r.ageGroup:'';if(sex!==r.sex||ageGroup!==r.ageGroup)adjusted++;next[id]={id,name:r.name,sex,ageGroup,teamNo:'',absent:false,createdAt:syncedNow(),updatedAt:syncedNow()};added++;});
   queueWrite('participants',next);toast(`${added}人を参加者名簿に追加しました${adjusted?`（選択肢外の値 ${adjusted}件は未設定にしました）`:''}`);
 }
-function exportParticipantRosterCsv(){const out=[['参加者ID','氏名','性別','年齢区分','チーム番号','欠席']];participantRosterList().forEach(p=>out.push([p.id,p.name||'',p.sex||'',p.ageGroup||'',p.teamNo||'',p.absent?'はい':'いいえ']));downloadText('\uFEFF'+out.map(r=>r.map(csvEscape).join(',')).join('\r\n'),'ekiden_participant_roster.csv','text/csv;charset=utf-8');}
+function exportParticipantRosterExcel(){
+  try{
+    if(!window.XLSX)throw new Error('Excel保存ライブラリを読み込めませんでした。通信を確認し、ページを再読み込みしてください。');
+    const x=window.XLSX,out=[['氏名','性別','年齢区分','参加者ID','チーム番号','欠席']];
+    participantRosterList().forEach(p=>out.push([p.name||'',p.sex||'',p.ageGroup||'',p.id,p.teamNo||'',p.absent?'はい':'いいえ']));
+    const wb=x.utils.book_new(),ws=x.utils.aoa_to_sheet(out);
+    ws['!cols']=[{wch:24},{wch:14},{wch:20},{wch:28},{wch:12},{wch:10}];
+    x.utils.book_append_sheet(wb,ws,'参加者名簿');
+    downloadParticipantWorkbook(x.write(wb,{bookType:'xlsx',type:'array'}),'参加者名簿.xlsx');
+  }catch(e){console.error(e);toast(e?.message||'参加者名簿を保存できませんでした');}
+}
 async function clearParticipantRosterOnly(){
   const rows=participantRosterList();if(!rows.length){toast('参加者名簿はすでに空です');return;}
   if(hasAnyRaceMeasurement()){toast('計測記録があるため、参加者名簿だけの削除はできません。記録を保護するため現在大会の初期化を使用してください');return;}
@@ -1453,10 +1472,9 @@ function printParticipantFlow(){
 }
 
 document.getElementById('addParticipantBtn')?.addEventListener('click',addParticipantFromAdmin);
-document.getElementById('downloadParticipantCsvBtn')?.addEventListener('click',downloadParticipantCsvTemplate);
 document.getElementById('downloadParticipantExcelBtn')?.addEventListener('click',downloadParticipantExcelTemplate);
-document.getElementById('participantCsvInput')?.addEventListener('change',async e=>{const f=e.target.files?.[0];if(f)await importParticipantFile(f);e.target.value='';});
-document.getElementById('exportParticipantCsvBtn')?.addEventListener('click',exportParticipantRosterCsv);
+document.getElementById('participantExcelInput')?.addEventListener('change',async e=>{const f=e.target.files?.[0];if(f)await importParticipantFile(f);e.target.value='';});
+document.getElementById('exportParticipantExcelBtn')?.addEventListener('click',exportParticipantRosterExcel);
 document.getElementById('createTeamShellsBtn')?.addEventListener('click',createTeamShells);
 document.getElementById('printParticipantFlowBtn')?.addEventListener('click',printParticipantFlow);
 document.getElementById('saveTeamSetupDraftBtn')?.addEventListener('click',()=>saveTeamSetupAction('draft'));

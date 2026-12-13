@@ -465,12 +465,12 @@
               <button class="primary-btn" id="addParticipantBtn" type="button">参加者を追加</button>
             </div>
             <div class="action-row wrap dayprep-actions">
-              <button class="secondary-btn" id="downloadParticipantCsvBtn" type="button">CSVテンプレート（日本語）</button>
-              <button class="secondary-btn" id="downloadParticipantExcelBtn" type="button">Excelテンプレート（選択式）</button>
-              <label class="file-btn">CSV・Excelを読み込む<input type="file" id="participantCsvInput" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden /></label>
-              <button class="secondary-btn" id="exportParticipantCsvBtn" type="button">参加者名簿をCSV保存</button>
+              <button class="secondary-btn" id="downloadParticipantExcelBtn" type="button">Excelテンプレートをダウンロード</button>
+              <label class="file-btn">Excelを読み込む<input type="file" id="participantExcelInput" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden /></label>
+              <button class="secondary-btn" id="exportParticipantExcelBtn" type="button">参加者名簿をExcel保存</button>
               <button class="danger-btn" id="clearParticipantRosterBtn" type="button">参加者名簿を全削除</button>
             </div>
+            <p class="hint">Excelテンプレートの氏名・性別・年齢区分を入力して読み込んでください。読み込みは新規追加です（既存の名簿は残ります）。</p>
             <p class="hint">「参加者名簿を全削除」は、参加者データだけを削除します。大会設定・チーム枠・アクセスコード・申込・ファンランは残ります。くじ引き後のチーム振り分けや走順がある場合は、それらの参加者割当だけ解除します。</p>
             <div id="participantRosterList" class="table-wrap"></div>
           </article>
@@ -678,6 +678,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.2"></script>
+  <script type="module" src="app.js?v=1.1.3"></script>
 </body>
 </html>
