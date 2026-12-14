@@ -114,7 +114,7 @@
             </fieldset>
 
             <fieldset>
-              <div class="fieldset-head"><legend id="entryLegLegend">15区間の走者</legend><span>同じ方が複数区間を走っても構いません。</span></div>
+              <div class="fieldset-head"><legend id="entryLegLegend">15区間の走者</legend><span>同じ方が複数区間を走っても構いません。性別・区分は任意ですが、どちらかが未設定の場合はカテゴリー別表彰の対象外です。</span></div>
               <div class="runner-entry-table-wrap">
                 <table class="runner-entry-table">
                   <thead><tr><th>区間</th><th>氏名</th><th>性別</th><th>区分</th></tr></thead>
@@ -193,9 +193,9 @@
         <div class="panel compact">
           <h2>管理者ログイン</h2>
           <p>管理者用アクセスコードを入力してください。</p>
-          <label>アクセスコード<input id="adminPin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="アクセスコード" /></label>
+          <label>アクセスコード<input id="adminPin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
           <button class="primary-btn full" id="adminLoginBtn">ログイン</button>
-          <p class="hint">初期デモコード：1234</p>
+          <p class="hint">管理者専用の数字4桁を入力してください。</p>
         </div>
       </section>
 
@@ -280,9 +280,9 @@
 
           <article class="panel admin-tab-panel" data-admin-category="settings">
             <div class="panel-heading"><h2>アクセスコード設定</h2><span class="mini-badge">SECURITY</span></div>
-            <p>空欄は変更しません。実運用前に初期コードから変更してください。</p>
+            <p>空欄は変更しません。管理者コードは半角数字4桁です。実運用前に初期コードから変更し、再ログインを確認してください。</p>
             <div class="code-grid">
-              <label>管理者<input id="newAdminCode" type="password" inputmode="numeric" placeholder="新しいコード" /></label>
+              <label>管理者<input id="newAdminCode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
               <label>計測A<input id="newOpACode" type="password" inputmode="numeric" placeholder="新しいコード" /></label>
               <label>計測B<input id="newOpBCode" type="password" inputmode="numeric" placeholder="新しいコード" /></label>
               <label>計測C<input id="newOpCCode" type="password" inputmode="numeric" placeholder="新しいコード" /></label>
@@ -334,6 +334,7 @@
               <label class="award-toggle"><input type="checkbox" id="awardAgeGroup" checked /> 年代別の個人最速</label>
               <label class="award-toggle"><input type="checkbox" id="awardAgeGender" /> 年代×男女別の個人最速</label>
             </div>
+            <p class="hint">男女別・年代別・年代×男女別は、性別と年齢区分の両方が設定された走者が対象です。大会個人最速・チーム表彰は未設定でも対象です。</p>
             <div class="action-row wrap award-actions">
               <button class="primary-btn" id="saveAwardSettingsBtn">表彰設定を保存</button>
               <button class="secondary-btn" id="toggleFormalResultsBtn">正式結果を公開</button>
@@ -457,11 +458,11 @@
           </article>
 
           <article class="panel wide dayprep-panel admin-tab-panel" data-admin-category="dayprep">
-            <div class="panel-heading"><div><h2>① 事前参加者名簿</h2><p class="hint">チーム分け前の参加者を登録します。氏名・性別・年齢区分だけで登録できます。各参加者には内部IDを付けるため、同姓同名や複数区間出走にも対応できます。</p></div><span class="mini-badge" id="participantRosterCount">0人</span></div>
+            <div class="panel-heading"><div><h2>① 事前参加者名簿</h2><p class="hint">チーム分け前の参加者を登録します。氏名だけで登録できます。性別・年齢区分は任意です。どちらかが未設定の場合、カテゴリー別表彰の対象外となります。各参加者には内部IDを付けるため、同姓同名や複数区間出走にも対応できます。</p></div><span class="mini-badge" id="participantRosterCount">0人</span></div>
             <div class="participant-roster-tools">
               <input id="participantNameInput" placeholder="氏名" maxlength="60" />
-              <select id="participantSexInput"><option value="">性別 未設定</option><option>男</option><option>女</option><option>回答しない</option></select>
-              <select id="participantGroupInput"><option value="">年齢区分 未設定</option><option>未就学</option><option>小学生</option><option>中学生</option><option>高校生</option><option>一般（～29歳）</option><option>一般（30歳～）</option></select>
+              <select id="participantSexInput"><option value="">性別 未設定</option><option>男</option><option>女</option></select>
+              <select id="participantGroupInput"><option value="">年齢区分 未設定</option><option>未就学</option><option>小学低学年（1・2年）</option><option>小学中学年（3・4年）</option><option>小学高学年（5・6年）</option><option>中学生</option><option>高校生</option><option>一般（～29歳）</option><option>一般（30歳～）</option></select>
               <button class="primary-btn" id="addParticipantBtn" type="button">参加者を追加</button>
             </div>
             <div class="action-row wrap dayprep-actions">
@@ -470,16 +471,16 @@
               <button class="secondary-btn" id="exportParticipantExcelBtn" type="button">参加者名簿をExcel保存</button>
               <button class="danger-btn" id="clearParticipantRosterBtn" type="button">参加者名簿を全削除</button>
             </div>
-            <p class="hint">Excelテンプレートの氏名・性別・年齢区分を入力して読み込んでください。読み込みは新規追加です（既存の名簿は残ります）。</p>
+            <p class="hint">Excelテンプレートに氏名を入力してください（性別・年齢区分は空欄でも登録できます）。旧「小学生」は学年を確認して新しい区分に変更してください。読み込みは新規追加です（既存の名簿は残ります）。</p>
             <p class="hint">「参加者名簿を全削除」は、参加者データだけを削除します。大会設定・チーム枠・アクセスコード・申込・ファンランは残ります。くじ引き後のチーム振り分けや走順がある場合は、それらの参加者割当だけ解除します。</p>
             <div id="participantRosterList" class="table-wrap"></div>
           </article>
 
           <article class="panel wide dayprep-panel admin-tab-panel" data-admin-category="dayprep">
-            <div class="panel-heading"><div><h2>② 本部でチーム編成</h2><p class="hint">紙などでくじ引きした結果を入力します。本部は参加者をチーム番号へ振り分けるだけです。チーム名・走順・出走回数は各チームが自分の端末から登録します。</p></div><span class="mini-badge" id="teamFormationBadge">未編成</span></div>
+            <div class="panel-heading"><div><h2>② 本部でチーム編成</h2><p class="hint">くじ引き前にチーム数を決め、Aチーム・Bチーム…の仮名とアクセスコードを作成します。くじ引き後は参加者名簿から所属を振り分けます。各チームが正式チーム名・走順・出走回数を自分の端末で登録します。</p></div><span class="mini-badge" id="teamFormationBadge">未編成</span></div>
             <div class="team-shell-tools">
-              <label>チーム数<input id="teamShellCount" type="number" min="1" max="30" value="6" inputmode="numeric" /></label>
-              <button class="primary-btn" id="createTeamShellsBtn" type="button">チーム枠・アクセスコードを作成</button>
+              <label>チーム数<input id="teamShellCount" type="number" min="1" max="30" placeholder="当日決定" inputmode="numeric" /></label>
+              <button class="primary-btn" id="createTeamShellsBtn" type="button">仮チーム・アクセスコードを作成</button>
             </div>
             <div id="teamFormationList" class="team-formation-list"></div>
           </article>
@@ -569,7 +570,7 @@
             <label>メール<input id="teamDetailEmail" type="email" /></label>
           </div>
           <label class="team-detail-notes">備考<textarea id="teamDetailNotes" rows="3"></textarea></label>
-          <div class="team-detail-runner-head"><div><h3>区間・走者</h3><p>区間ごとの走者を確認し、氏名・性別・区分を直接修正できます。</p></div><span id="teamDetailRunnerCount" class="mini-badge"></span></div>
+          <div class="team-detail-runner-head"><div><h3>区間・走者</h3><p>区間ごとの走者を確認し、氏名・性別・区分を直接修正できます。性別・区分は任意です。</p></div><span id="teamDetailRunnerCount" class="mini-badge"></span></div>
           <div class="team-detail-runner-wrap">
             <table class="team-detail-runner-table">
               <thead><tr><th>区間</th><th>距離</th><th>氏名</th><th>性別</th><th>区分</th></tr></thead>
@@ -588,7 +589,7 @@
             <button class="secondary-btn" id="teamSetupLogoutBtn" type="button">ログアウト</button>
           </div>
           <div id="teamSetupMessage" class="team-setup-message">本部のチーム編成後、チーム名と走順を登録してください。</div>
-          <label class="team-name-editor">チーム名<input id="teamSetupName" maxlength="60" placeholder="チームで相談して決めてください" /></label>
+          <label class="team-name-editor">正式チーム名<input id="teamSetupName" maxlength="60" placeholder="チームで相談して決めてください" /></label>
           <section class="team-members-box"><div class="panel-heading"><h3>チームメンバー</h3><span id="teamMemberCount" class="mini-badge">0人</span></div><div id="teamMemberChips" class="team-member-chips"></div></section>
           <section class="team-run-order-box"><div class="panel-heading"><div><h3>走順・出走回数</h3><p class="hint">各区間の走者を選んでください。同じ選手を複数区間に設定できます。</p></div></div><div id="teamRunOrderRows" class="team-run-order-rows"></div></section>
           <section class="run-count-box"><h3>選手別 出走回数</h3><div id="teamRunCounts" class="run-count-list"></div></section>
@@ -678,6 +679,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.3"></script>
+  <script type="module" src="app.js?v=1.1.5"></script>
 </body>
 </html>
