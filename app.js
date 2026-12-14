@@ -7,8 +7,9 @@ const SPREAD_WARNING_MS = 500;
 const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
-const DEFAULT_CODES = { admin:'1234', A:'1111', B:'2222', C:'3333' };
-const APP_VERSION='1.1.6';
+const DEFAULT_CODES = { admin:'1234' };
+const APP_VERSION='1.1.7';
+const weakRolePin=code=>!/^\d{4}$/.test(code)||code==='1234'||/^(\d)\1{3}$/.test(code);
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
   6:'#F6AAD2',7:'#88E2DB',8:'#F3B180',9:'#A5BDF3',10:'#D2E58A'
@@ -312,7 +313,7 @@ async function verifyCode(kind,code,operator=null){
     const hash=state.credentials.adminHash; return hash?await sha256(code)===hash:String(code)===DEFAULT_CODES.admin;
   }
   if(kind==='operator'){
-    const hash=state.credentials.operatorHashes?.[operator]; return hash?await sha256(code)===hash:String(code)===DEFAULT_CODES[operator];
+    const hash=state.credentials.operatorHashes?.[operator]; return !weakRolePin(code)&&!!hash&&await sha256(code)===hash;
   }
   return false;
 }
@@ -407,7 +408,7 @@ async function deleteTeamSecret(teamNo){
 async function supabaseRoleLogin(role,identifier,passcode){
   if(!supabaseReady||!sb)return false;
   const {data,error}=await sb.rpc('ekiden_sign_in',{p_role:role,p_identifier:identifier||'',p_passcode:String(passcode||'')});
-  if(data?.rate_limited){toast('管理者ログインの試行制限中です。最大5分後に再試行してください');return false;}
+  if(data?.rate_limited){return false;}
   if(error||!data?.ok)return false;
   currentSession={role,id:data.identifier||identifier||role};await refreshRemoteState();if(role==='admin')await loadPrivateTeamCodes();return true;
 }
@@ -445,11 +446,14 @@ function renderSyncStatus(){
 // ---------- Screen navigation ----------
 const screens=[...document.querySelectorAll('.screen')];
 function go(name){
+  const loginTab=name==='team-login'?'team':name==='timer-login'?'official':null;
+  if(name==='team-login')name='timer-login';
   if(name==='team-setup')teamSetupRenderKey='';
   currentScreen=name; screens.forEach(s=>s.classList.toggle('active',s.id===`screen-${name}`));
   document.getElementById('appTopbar').classList.toggle('hidden',name==='top');
   const titles={'entry':'参加申込','entry-complete':'申込完了','funrun-entry':'ファンラン受付','funrun-complete':'ファンラン受付完了','admin-login':'管理者ログイン','timer-login':'計測係ログイン','admin':'管理者画面','timer':'運営計測','team-setup':'チーム出走登録','team-timer':'チーム参考計測','participant':'参加者・閲覧画面','team-detail':'チーム詳細・編集'};
   document.getElementById('topbarTitle').textContent=titles[name]||'駅伝大会運営システム';
+  if(loginTab)selectLoginTab(loginTab);
   renderCurrent(); window.scrollTo({top:0,behavior:'smooth'});
 }
 function renderCurrent(){
@@ -472,15 +476,18 @@ document.getElementById('menuBtn').addEventListener('click',async()=>{await rele
 document.getElementById('adminLoginBtn').addEventListener('click',async()=>{
   const code=document.getElementById('adminPin').value.trim();if(!/^\d{4}$/.test(code)){toast('管理者コードは半角数字4桁です');return;}const ok=supabaseMode?await supabaseRoleLogin('admin','admin',code):await verifyCode('admin',code);if(ok){if(!supabaseMode)currentSession={role:'admin'};go('admin');}else toast('アクセスコードが違うか、試行制限中です');
 });
-document.querySelectorAll('[data-login-tab]').forEach(btn=>btn.addEventListener('click',()=>{
-  document.querySelectorAll('[data-login-tab]').forEach(x=>x.classList.toggle('active',x===btn));
-  const official=btn.dataset.loginTab==='official'; document.getElementById('officialLoginPane').classList.toggle('active',official);document.getElementById('teamLoginPane').classList.toggle('active',!official);
-}));
+function selectLoginTab(tab){
+  const official=tab==='official';
+  document.querySelectorAll('[data-login-tab]').forEach(x=>{const active=x.dataset.loginTab===tab;x.classList.toggle('active',active);x.setAttribute('aria-selected',String(active));});
+  document.getElementById('officialLoginPane').classList.toggle('active',official);document.getElementById('teamLoginPane').classList.toggle('active',!official);
+  const title=official?'計測係ログイン':'チーム出走登録 ログイン';document.getElementById('sharedLoginHeading').textContent=title;document.getElementById('topbarTitle').textContent=title;
+}
+document.querySelectorAll('[data-login-tab]').forEach(btn=>btn.addEventListener('click',()=>selectLoginTab(btn.dataset.loginTab)));
 document.querySelectorAll('#operatorSelector button').forEach(btn=>btn.addEventListener('click',()=>{
   currentOperator=btn.dataset.op; document.querySelectorAll('#operatorSelector button').forEach(b=>b.classList.toggle('selected',b===btn));document.getElementById('timerEnterBtn').disabled=false;
 }));
 document.getElementById('timerEnterBtn').addEventListener('click',async()=>{
-  if(!currentOperator)return;const code=document.getElementById('operatorPin').value;const ok=supabaseMode?await supabaseRoleLogin('operator',currentOperator,code):await verifyCode('operator',code,currentOperator);if(!ok){toast('アクセスコードが違います');return;}if(!supabaseMode)currentSession={role:'operator',id:currentOperator};if(!(await claimLock('operators',currentOperator))){if(supabaseMode)await sb.rpc('ekiden_sign_out');toast(`計測係${currentOperator}は別端末で使用中です`);return;}startHeartbeat();go('timer');
+  if(!currentOperator)return;const code=document.getElementById('operatorPin').value.trim();if(weakRolePin(code)){toast('事務局から案内された本番用の数字4桁を入力してください');return;}const ok=supabaseMode?await supabaseRoleLogin('operator',currentOperator,code):await verifyCode('operator',code,currentOperator);if(!ok){toast('アクセスコードが違うか、試行制限中です。事務局に確認してください');return;}document.getElementById('operatorPin').value='';if(!supabaseMode)currentSession={role:'operator',id:currentOperator};if(!(await claimLock('operators',currentOperator))){if(supabaseMode)await sb.rpc('ekiden_sign_out');toast(`計測係${currentOperator}は別端末で使用中です`);return;}startHeartbeat();go('timer');
 });
 document.getElementById('teamEnterBtn').addEventListener('click',async()=>{
   const no=document.getElementById('teamLoginNo').value.trim();const code=document.getElementById('teamLoginCode').value.trim();const t=getTeam(no);
@@ -1203,7 +1210,7 @@ function teamAppRegistrationNoticeHtml(teamNo,qrData){
       <div class="app-notice-qr">${qrData?`<img src="${qrData}" alt="駅伝アプリQR">`:`<div class="qr-fallback">QRを表示できませんでした<br><small>${printEscape(appUrl)}</small></div>`}<b>駅伝アプリを開く</b><small>${printEscape(appUrl)}</small></div>
       <div class="app-notice-credentials"><div><small>チーム番号</small><strong>${printEscape(t.teamNo)}</strong></div><div><small>チーム用アクセスコード</small><strong>${printEscape(code)}</strong></div></div>
     </div>
-    <section class="app-notice-steps"><h2>利用方法</h2><ol><li>QRコードをスマートフォン等で読み取り、駅伝アプリを開きます。</li><li>「チーム」の画面を選びます。QRから開いた場合は、チームログイン画面が表示されます。</li><li>上記の<strong>チーム番号</strong>と<strong>アクセスコード</strong>を入力してログインします。</li><li>本部から割り当てられたメンバーを確認し、チーム名・全区間の走順・出走回数を登録して本部へ提出します。</li><li>本部が承認すると「出走準備完了」になります。</li><li>必要に応じて、ブラウザのメニューから「ホーム画面に追加」または「アプリをインストール」を行うと、次回から開きやすくなります。</li></ol></section>
+    <section class="app-notice-steps"><h2>利用方法</h2><ol><li>QRコードをスマートフォン等で読み取り、駅伝アプリを開きます。</li><li>トップの「チーム出走登録」を選びます。QRから開いた場合は、チームログイン画面が表示されます。</li><li>上記の<strong>チーム番号</strong>と<strong>アクセスコード</strong>を入力してログインします。</li><li>本部から割り当てられたメンバーを確認し、チーム名・全区間の走順・出走回数を登録して本部へ提出します。</li><li>本部が承認すると「出走準備完了」になります。</li><li>必要に応じて、ブラウザのメニューから「ホーム画面に追加」または「アプリをインストール」を行うと、次回から開きやすくなります。</li></ol></section>
     <div class="app-notice-caution"><strong>ご注意</strong><ul><li>このアクセスコードは、チーム関係者以外には知らせないでください。</li><li>走順は本部承認後に確定します。変更が必要な場合は大会本部へ申し出てください。</li><li>チーム側で計測したタイムはバックアップ用の参考記録です。正式記録は大会運営側の計測を使用します。</li><li>アクセスできない場合やコードを紛失した場合は、大会事務局へご連絡ください。</li></ul></div>
     <table class="app-notice-info"><tbody><tr><th>開催日</th><td>${printEscape(formatEventDateForGuide(cfg.eventDate))}</td><th>会場</th><td>${printEscape(cfg.venue||'未設定')}</td></tr><tr><th>大会事務局</th><td colspan="3">${printEscape(cfg.contact||'大会事務局')}</td></tr></tbody></table>
     <footer>この文書は ${printEscape(cfg.eventName||'駅伝大会')} のチーム用案内です。</footer>
@@ -1455,7 +1462,8 @@ async function createTeamShells(){
 function renderTeamFormationAdmin(){
   const el=document.getElementById('teamFormationList'),badge=document.getElementById('teamFormationBadge');if(!el)return;const teams=teamList();const assigned=participantRosterList().filter(p=>p.teamNo&&!p.absent).length,total=participantRosterList().filter(p=>!p.absent).length;if(badge)badge.textContent=`${teams.length}チーム・${assigned}/${total}人 振分済`;
   if(!teams.length){el.innerHTML='<div class="empty-state">まずチーム数を入力して「仮チーム・アクセスコードを作成」を押してください。</div>';return;}
-  el.innerHTML=teams.map(t=>{const members=teamMembers(t);return `<section class="formation-team-card" style="--team-color:${teamColor(t.teamNo)}"><div class="formation-team-head"><div>${teamColorMark(t.teamNo,'large')}<strong>${esc(t.source==='lottery'?(t.provisionalName||provisionalTeamName(t.teamNo)):'チーム')}（番号 ${esc(t.teamNo)}）</strong><span>${esc(t.teamName||'名称未設定')}${t.source==='lottery'&&!['submitted','approved'].includes(teamSetupStatusKey(t))?'（仮・登録前）':''}</span></div><div><span class="status-chip ${teamSetupStatusKey(t)==='approved'?'approved':'pending'}">${esc(teamSetupStatusLabel(t))}</span><small>コード ${esc(privateTeamCodes[String(t.teamNo)]||t.accessCode||'設定済')}</small></div></div><div class="formation-members">${members.length?members.map(m=>`<span>${esc(m.name)}</span>`).join(''):'<em>まだメンバーが割り当てられていません</em>'}</div></section>`;}).join('');
+  el.innerHTML=teams.map(t=>{const members=teamMembers(t);return `<section class="formation-team-card" style="--team-color:${teamColor(t.teamNo)}"><div class="formation-team-head"><div>${teamColorMark(t.teamNo,'large')}<strong>${esc(t.source==='lottery'?(t.provisionalName||provisionalTeamName(t.teamNo)):'チーム')}（番号 ${esc(t.teamNo)}）</strong><span>${esc(t.teamName||'名称未設定')}${t.source==='lottery'&&!['submitted','approved'].includes(teamSetupStatusKey(t))?'（仮・登録前）':''}</span></div><div><span class="status-chip ${teamSetupStatusKey(t)==='approved'?'approved':'pending'}">${esc(teamSetupStatusLabel(t))}</span><small>コード ${esc(privateTeamCodes[String(t.teamNo)]||t.accessCode||'未取得')}</small><button class="tiny-btn purple" type="button" data-dayprep-app-notice="${esc(t.teamNo)}">チーム登録案内（QR）</button></div></div><div class="formation-members">${members.length?members.map(m=>`<span>${esc(m.name)}</span>`).join(''):'<em>まだメンバーが割り当てられていません</em>'}</div></section>`;}).join('');
+  el.querySelectorAll('[data-dayprep-app-notice]').forEach(b=>b.addEventListener('click',()=>printDayprepAppNotices([b.dataset.dayprepAppNotice])));
 }
 function renderTeamSetupStatusAdmin(){
   const el=document.getElementById('teamSetupStatusList');if(!el)return;const teams=teamList();if(!teams.length){el.innerHTML='<div class="empty-state">チーム枠がありません。</div>';return;}
@@ -1495,7 +1503,7 @@ async function saveTeamSetupAction(action){
 }
 function printParticipantFlow(){
   const cfg=state.settings||{},entry=cfg.ekidenEntryEnabled!==false?'必要に応じてアプリから参加申込・案内確認':'事前に案内された方法で参加登録・大会案内を確認',date=cfg.eventDate?formatShortDate(cfg.eventDate):'開催日未設定',assembly=cfg.assemblyTime||'時刻未設定',venue=cfg.venue||'会場未設定';const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}
-  w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>参加者向け大会フロー</title><style>@page{size:A4 portrait;margin:0}*{box-sizing:border-box}body{margin:0;background:#e9eef3;font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#17324a}.sheet{width:210mm;height:297mm;margin:0 auto;background:#fff;padding:13mm 14mm 10mm;overflow:hidden}.head{text-align:center;border-bottom:1.2mm solid #2b79b7;padding-bottom:5mm}.head h1{font-size:9mm;margin:0 0 2mm}.head p{margin:1mm;font-size:3.6mm}.timeline{margin-top:7mm;display:grid;gap:4mm}.phase{position:relative;border:0.45mm solid #c9d9e7;border-radius:5mm;padding:4.5mm 5mm 4.5mm 18mm;background:#fbfdff}.phase:before{position:absolute;left:4mm;top:4mm;width:10mm;height:10mm;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:900;font-size:5mm}.phase:nth-child(1):before{content:'1';background:#4b91d1}.phase:nth-child(2):before{content:'2';background:#ee9a39}.phase:nth-child(3):before{content:'3';background:#30a169}.phase:nth-child(4):before{content:'4';background:#8068c9}.phase h2{margin:0 0 2mm;font-size:5.2mm}.steps{display:flex;flex-wrap:wrap;align-items:center;gap:1.6mm;font-size:3.4mm;line-height:1.5}.step{background:#fff;border:.3mm solid #d3e0ea;border-radius:2.5mm;padding:2mm 2.5mm;font-weight:700}.arrow{color:#7591a8;font-weight:900}.note{margin-top:5mm;padding:4mm;background:#eef8ff;border-left:1.2mm solid #2b79b7;border-radius:2mm;font-size:3.4mm;line-height:1.65}.foot{text-align:right;margin-top:5mm;font-size:3mm;color:#6a7f91}@media print{body{background:#fff}}</style></head><body><section class="sheet"><div class="head"><h1>${esc(cfg.eventName||'駅伝大会')}　参加者の流れ</h1><p>${esc(date)}　集合 ${esc(assembly)}　会場 ${esc(venue)}</p><p>「いつ・何をするか」をこの1枚で確認してください</p></div><div class="timeline"><section class="phase"><h2>大会までの準備</h2><div class="steps"><span class="step">${esc(entry)}</span><span class="arrow">→</span><span class="step">持ち物・集合時刻を確認</span></div></section><section class="phase"><h2>大会当日・出走まで</h2><div class="steps"><span class="step">受付</span><span class="arrow">→</span><span class="step">本部がチーム数・仮名決定</span><span class="arrow">→</span><span class="step">紙でくじ引き</span><span class="arrow">→</span><span class="step">本部がチーム振分</span><span class="arrow">→</span><span class="step">チーム番号・コード受取</span><span class="arrow">→</span><span class="step">チーム名を相談</span><span class="arrow">→</span><span class="step">走順・出走回数をアプリ入力</span><span class="arrow">→</span><span class="step">本部へ提出</span><span class="arrow">→</span><span class="step">本部承認＝出走準備完了</span></div></section><section class="phase"><h2>出走中</h2><div class="steps"><span class="step">自分の区間を確認</span><span class="arrow">→</span><span class="step">前走者の状況確認</span><span class="arrow">→</span><span class="step">タスキ受渡し</span><span class="arrow">→</span><span class="step">複数回走る人は次の出走も確認</span></div></section><section class="phase"><h2>レース終了後</h2><div class="steps"><span class="step">記録確認</span><span class="arrow">→</span><span class="step">表彰</span><span class="arrow">→</span><span class="step">個人記録証・チーム記録賞</span><span class="arrow">→</span><span class="step">閉会・解散</span></div></section></div><div class="note"><b>チームでの登録について</b><br>同じ選手が複数区間を走っても構いません。全区間の走者を登録して「出走登録を提出」し、本部の承認を受けてください。承認後は「出走準備完了」と表示されます。</div><div class="foot">お問い合わせ：${esc(cfg.contact||'大会事務局')}</div></section><script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script></body></html>`);w.document.close();
+  w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>参加者向け大会フロー</title><style>@page{size:A4 portrait;margin:0}*{box-sizing:border-box}body{margin:0;background:#e9eef3;font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#17324a}.sheet{width:210mm;height:297mm;margin:0 auto;background:#fff;padding:13mm 14mm 10mm;overflow:hidden}.head{text-align:center;border-bottom:1.2mm solid #2b79b7;padding-bottom:5mm}.head h1{font-size:9mm;margin:0 0 2mm}.head p{margin:1mm;font-size:3.6mm}.timeline{margin-top:7mm;display:grid;gap:4mm}.phase{position:relative;border:0.45mm solid #c9d9e7;border-radius:5mm;padding:4.5mm 5mm 4.5mm 18mm;background:#fbfdff}.phase:before{position:absolute;left:4mm;top:4mm;width:10mm;height:10mm;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:900;font-size:5mm}.phase:nth-child(1):before{content:'1';background:#4b91d1}.phase:nth-child(2):before{content:'2';background:#ee9a39}.phase:nth-child(3):before{content:'3';background:#30a169}.phase:nth-child(4):before{content:'4';background:#8068c9}.phase h2{margin:0 0 2mm;font-size:5.2mm}.steps{display:flex;flex-wrap:wrap;align-items:center;gap:1.6mm;font-size:3.4mm;line-height:1.5}.step{background:#fff;border:.3mm solid #d3e0ea;border-radius:2.5mm;padding:2mm 2.5mm;font-weight:700}.arrow{color:#7591a8;font-weight:900}.note{margin-top:5mm;padding:4mm;background:#eef8ff;border-left:1.2mm solid #2b79b7;border-radius:2mm;font-size:3.4mm;line-height:1.65}.foot{text-align:right;margin-top:5mm;font-size:3mm;color:#6a7f91}@media print{body{background:#fff}}</style></head><body><section class="sheet"><div class="head"><h1>${esc(cfg.eventName||'駅伝大会')}　参加者の流れ</h1><p>${esc(date)}　集合 ${esc(assembly)}　会場 ${esc(venue)}</p><p>「いつ・何をするか」をこの1枚で確認してください</p></div><div class="timeline"><section class="phase"><h2>大会までの準備</h2><div class="steps"><span class="step">${esc(entry)}</span><span class="arrow">→</span><span class="step">持ち物・集合時刻を確認</span></div></section><section class="phase"><h2>大会当日・出走まで</h2><div class="steps"><span class="step">受付</span><span class="arrow">→</span><span class="step">本部がチーム数・仮名決定</span><span class="arrow">→</span><span class="step">紙でくじ引き</span><span class="arrow">→</span><span class="step">本部がチーム振分</span><span class="arrow">→</span><span class="step">チーム番号・コード受取</span><span class="arrow">→</span><span class="step">チーム名を相談</span><span class="arrow">→</span><span class="step">走順・出走回数をアプリ入力</span><span class="arrow">→</span><span class="step">本部へ提出</span><span class="arrow">→</span><span class="step">本部承認＝出走準備完了</span></div></section><section class="phase"><h2>出走中</h2><div class="steps"><span class="step">自分の区間を確認</span><span class="arrow">→</span><span class="step">前走者の状況確認</span><span class="arrow">→</span><span class="step">タスキ受渡し</span><span class="arrow">→</span><span class="step">複数回走る人は次の出走も確認</span></div></section><section class="phase"><h2>レース終了後</h2><div class="steps"><span class="step">記録確認</span><span class="arrow">→</span><span class="step">表彰</span><span class="arrow">→</span><span class="step">個人記録証・チーム記録賞</span><span class="arrow">→</span><span class="step">閉会・解散</span></div></section></div><div class="note"><b>チームでの登録について</b><br>トップの「チーム出走登録」またはチーム登録案内のQRからログインします。同じ選手が複数区間を走っても構いません。全区間の走者を登録して「出走登録を提出」し、本部の承認を受けてください。承認後は「出走準備完了」と表示されます。</div><div class="foot">お問い合わせ：${esc(cfg.contact||'大会事務局')}</div></section><script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script></body></html>`);w.document.close();
 }
 
 document.getElementById('addParticipantBtn')?.addEventListener('click',addParticipantFromAdmin);
@@ -1503,6 +1511,8 @@ document.getElementById('downloadParticipantExcelBtn')?.addEventListener('click'
 document.getElementById('participantExcelInput')?.addEventListener('change',async e=>{const f=e.target.files?.[0];if(f)await importParticipantFile(f);e.target.value='';});
 document.getElementById('exportParticipantExcelBtn')?.addEventListener('click',exportParticipantRosterExcel);
 document.getElementById('createTeamShellsBtn')?.addEventListener('click',createTeamShells);
+function printDayprepAppNotices(nos){if(!nos.length){toast('先に仮チームを作成してください');return;}if(nos.some(no=>{const t=getTeam(no);return !t||!(privateTeamCodes[String(no)]||t.accessCode||state.applications?.[t.sourceApplicationId]?.issuedAccessCode);})){toast('チームコードを取得できません。同期状態を確認してください');return;}printTeamAppRegistrationNotices(nos);}
+document.getElementById('printDayprepAppNoticesBtn')?.addEventListener('click',()=>printDayprepAppNotices(teamList().map(t=>t.teamNo)));
 document.getElementById('printParticipantFlowBtn')?.addEventListener('click',printParticipantFlow);
 document.getElementById('saveTeamSetupDraftBtn')?.addEventListener('click',()=>saveTeamSetupAction('draft'));
 document.getElementById('submitTeamSetupBtn')?.addEventListener('click',()=>saveTeamSetupAction('submit'));
@@ -1521,7 +1531,7 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
       'チーム数を入力し「仮チーム・アクセスコードを作成」。くじ引き後、名簿の「くじ引き後の所属」で割り当てる。',
       '各チームへチーム番号とアクセスコードを個別に伝える。']),
     sec('02  チーム｜出走登録',[
-      'トップ → 計測係 → チーム。チーム番号とコードでログイン。メンバーを確認し、正式チーム名と全区間の走者を登録。',
+      'トップ → チーム出走登録。チーム番号とコードでログイン。メンバーを確認し、正式チーム名と全区間の走者を登録。',
       '選手別出走回数を確認して「出走登録を提出」。本部の承認で「出走準備完了」。']),
     sec('03  本部・計測係｜スタートと計測',[
       '本部は提出内容を確認し承認。「概要」の本番前チェック、同期状態、全チームの準備を確認して「一斉スタート」。',
@@ -1532,16 +1542,16 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
   const full=[
     {title:'事前準備・大会設定',sub:'01 / 本部・管理者',sections:[
       sec('大会を準備する',['トップの「管理者」から数字4桁の管理者コードでログイン。大会設定 → 年度別大会管理で現在大会を確認。新年度の場合のみ「新しい大会を作成」。旧大会は過去大会として保存され、参加者・チーム・計測記録は引き継がれない。','大会・申込設定で大会名、開催日、集合時刻、会場、事務局連絡先、区間数（1〜30）、区間距離を設定し「大会設定を保存」。駅伝申込機能・ファンラン機能は運営方法に合わせて設定する。']),
-      sec('アクセスコードを設定する',['大会設定 → アクセスコード設定で管理者・計測A/B/Cの初期コードを変更。管理者は推測されにくい数字4桁。空欄のコードは変更されない。「アクセスコードを更新」後に別端末等で再ログインを確認し「初期コード変更済みを確認」。','管理者コードを5回誤ると全端末の管理者ログインが最初の失敗から最大5分制限される。連続して試さず、事務局でコードを確認する。4桁コードは配布資料に記載しない。']),
+      sec('アクセスコードを設定する',['大会設定 → アクセスコード設定で管理者・計測A/B/Cの初期コードを変更。管理者・計測A/B/Cは推測されにくい数字4桁。空欄のコードは変更されない。「アクセスコードを更新」後に別端末等で再ログインを確認し「初期コード変更済みを確認」。','管理者・計測係ごとに5回失敗すると、その役割のログインが最大5分制限される。連続して試さず、事務局でコードを確認する。4桁コードは配布資料に記載しない。']),
       sec('表彰・証書・広報の事前設定',['結果・表彰 → 正式結果・表彰設定でチーム表彰順位と個人賞の種類を選び保存。表彰状・記録証テンプレート、発行者、印などを確認し、印刷テストを行う。','必要に応じて「申込・参加者」の参加申込QR・ファンラン受付QRをPNG保存。「お知らせ」から案内を投稿し、重要連絡は上部に固定する。']),
       sec('本番前に確認する',['概要の本番前チェック、同期状態、未送信データ、端末の時刻補正を確認。別端末でチーム出走登録・本部承認・計測・証書発行をリハーサルする。データ管理でJSONバックアップを保存する。'])],note:'新大会作成・初期化・ダミーデータ投入は本番データに影響する操作。大会名と現在のデータを確認し、バックアップを取ってから行う。'},
     {title:'参加者受付・チーム編成',sub:'02 / 本部・受付係',sections:[
       sec('参加者名簿を用意する',['管理者 → 当日・出走準備 → ① 事前参加者名簿。「Excelテンプレートをダウンロード」し、氏名を入力。性別・年齢区分は任意で、プルダウンから選択できる。','「Excelを読み込む」で登録。読み込みは新規追加なので、同じファイルを繰り返し読み込むと重複の原因となる。手入力の場合は氏名を入れ「参加者を追加」。名簿の氏名・性別・区分は行ごとに編集できる。']),
       sec('年齢区分（駅伝）',['未就学 ／ 小学低学年（1・2年） ／ 小学中学年（3・4年） ／ 小学高学年（5・6年） ／ 中学生 ／ 高校生 ／ 一般（～29歳） ／ 一般（30歳～）。性別は男・女、または未設定。','旧「小学生」は学年を確認して新しい区分に変更する。性別・年齢区分のいずれか未設定、または旧区分のままの場合はカテゴリー別表彰の対象外。']),
       sec('当日、チームを作成する',['受付で欠席チェック・当日参加者の追加を行い、参加人数を確定。② 本部でチーム編成でチーム数（1〜30）を入力し「仮チーム・アクセスコードを作成」。Aチーム・Bチーム…が生成される。','既存のチーム名・走順・アクセスコードは保持される。指定数より多いチームが既にある場合は、申込・参加者の登録チーム管理で確認し、不要チームを削除・保存後に再実行する。']),
-      sec('くじ引き後に選手を振り分ける',['紙等でくじ引きを行い、名簿の「くじ引き後の所属」をチーム番号ごとに選択。欠席チェックで所属を解除できる。②の振分済人数・メンバーを確認。','チーム番号とアクセスコードを各チーム代表者に個別に渡す。仮名と正式名が変わってもチーム番号を基準に確認する。'])],note:'参加者名簿を全削除すると所属・走順も解除される。計測記録がある場合は削除不可。バックアップを取り、本番では誤操作に注意する。'},
+      sec('くじ引き後に選手を振り分ける',['紙等でくじ引きを行い、名簿の「くじ引き後の所属」をチーム番号ごとに選択。欠席チェックで所属を解除できる。②の振分済人数・メンバーを確認。','②のチーム登録案内（QR）を発行し、チーム番号とアクセスコードを各チーム代表者に個別に渡す。仮名と正式名が変わってもチーム番号を基準に確認する。'])],note:'参加者名簿を全削除すると所属・走順も解除される。計測記録がある場合は削除不可。バックアップを取り、本番では誤操作に注意する。'},
     {title:'チーム出走登録・本部承認',sub:'03 / チーム代表者・本部',sections:[
-      sec('チーム代表者の操作',['トップ → 計測係 → チーム タブ。事務局から受け取ったチーム番号とアクセスコードを入力し「チーム画面へ」。新規コードは4桁。旧6桁コードは再発行するまで利用可能。','チームメンバーを確認し、チーム内で相談して正式チーム名を入力。各区間のプルダウンで走者を選択する。同一選手を複数区間に設定できる。','「選手別 出走回数」を確認。途中なら「下書きを保存」、全区間が埋まったら「出走登録を提出」。出走0回のメンバーや同名チームがある場合は警告を確認する。']),
+      sec('チーム代表者の操作',['トップ → チーム出走登録（または個別案内のQR）。事務局から受け取ったチーム番号とアクセスコードを入力し「チーム画面へ」。新規コードは4桁。旧6桁コードは再発行するまで利用可能。','チームメンバーを確認し、チーム内で相談して正式チーム名を入力。各区間のプルダウンで走者を選択する。同一選手を複数区間に設定できる。','「選手別 出走回数」を確認。途中なら「下書きを保存」、全区間が埋まったら「出走登録を提出」。出走0回のメンバーや同名チームがある場合は警告を確認する。']),
       sec('本部の操作',['管理者 → 当日・出走準備 → ③ 出走準備・本部承認。「提出済」のチームを「内容確認」で確認し、問題なければ「承認」。修正が必要なら「差戻し」を選び理由を伝える。','承認すると「出走準備完了」となり計測係画面に表示される。全チームの承認を確認する。メンバー変更で承認が解除された場合は、再提出・再承認を行う。']),
       sec('提出後のチーム操作',['提出後は編集がロックされる。未承認なら「提出を取り下げる」、差戻し後は修正して再提出。承認後に変更が必要なら本部に連絡する。','出走準備完了後は必要に応じて「チーム参考計測へ」。自分の走順と出走回数をチーム全員で共有する。'])],note:'チーム登録・参考計測は代表端末で行う。端末ロックや通信エラーが出たときは本部に連絡し、別端末で重複操作しない。'},
     {title:'競技開始・タイム計測',sub:'04 / 本部・計測係 A/B/C',sections:[
@@ -1651,7 +1661,7 @@ document.getElementById('clearNoticeFormBtn').addEventListener('click',()=>clear
 document.getElementById('saveAccessCodesBtn').addEventListener('click',async()=>{
   const a=document.getElementById('newAdminCode').value.trim(),A=document.getElementById('newOpACode').value.trim(),B=document.getElementById('newOpBCode').value.trim(),C=document.getElementById('newOpCCode').value.trim();
   if(a&&!/^\d{4}$/.test(a)){toast('管理者コードは半角数字4桁にしてください');return;}
-  if(a&&['1234','0000','1111','2222','3333','4444','5555','6666','7777','8888','9999'].includes(a)){toast('初期コード・連続した同一数字は避けてください');return;}
+  if([a,A,B,C].some(code=>code&&weakRolePin(code))){toast('各コードは半角数字4桁（初期コード・同一数字4桁を除く）にしてください');return;}
   if(!a&&!A&&!B&&!C){toast('変更するコードを入力してください');return;}
   if(supabaseMode&&!supabaseReady){toast('Supabaseへ接続してから変更してください');return;}
   if(supabaseMode&&supabaseReady){const {error}=await sb.rpc('ekiden_update_access_codes',{p_admin:a||null,p_a:A||null,p_b:B||null,p_c:C||null});if(error){console.error(error);toast('アクセスコード更新に失敗しました');return;}}

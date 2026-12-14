@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.0.8" />
+  <link rel="stylesheet" href="styles.css?v=1.1.7" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -65,8 +65,11 @@
           <button class="role-button participant" data-go="participant">
             <span class="role-icon image-icon"><img src="assets/participant-icon.png" alt="" /></span><span class="role-copy"><strong>参加者・閲覧者</strong><small>お知らせ・チーム記録・正式結果</small></span><span class="role-arrow">›</span>
           </button>
+          <button class="role-button team-entry" data-go="team-login">
+            <span class="role-icon">📋</span><span class="role-copy"><strong>チーム出走登録</strong><small>チーム名・走順登録／チーム参考計測</small></span><span class="role-arrow">›</span>
+          </button>
           <button class="role-button timer" data-go="timer-login">
-            <span class="role-icon">⏱</span><span class="role-copy"><strong>計測係</strong><small>運営計測・チーム参考計測</small></span><span class="role-arrow">›</span>
+            <span class="role-icon">⏱</span><span class="role-copy"><strong>計測係</strong><small>運営計測 A・B・C</small></span><span class="role-arrow">›</span>
           </button>
           <button class="role-button admin" data-go="admin-login">
             <span class="role-icon">⚙</span><span class="role-copy"><strong>管理者</strong><small>大会設定・記録確認</small></span><span class="role-arrow">›</span>
@@ -79,7 +82,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.6 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.7 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -202,7 +205,7 @@
       <!-- TIMER LOGIN: official + team -->
       <section id="screen-timer-login" class="screen auth-screen">
         <div class="panel compact login-wide">
-          <h2>計測係ログイン</h2>
+          <h2 id="sharedLoginHeading">計測係ログイン</h2>
           <div class="login-tabs" role="tablist">
             <button class="login-tab active" data-login-tab="official">運営計測係</button>
             <button class="login-tab" data-login-tab="team">チーム</button>
@@ -211,9 +214,9 @@
           <div id="officialLoginPane" class="login-pane active">
             <p>A・B・Cから自分の担当を選び、個別のアクセスコードでログインします。</p>
             <div class="segmented" id="operatorSelector"><button data-op="A">A</button><button data-op="B">B</button><button data-op="C">C</button></div>
-            <label>アクセスコード<input id="operatorPin" type="password" inputmode="numeric" placeholder="計測係コード" /></label>
+            <label>アクセスコード<input id="operatorPin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
             <button class="primary-btn green full" id="timerEnterBtn" disabled>運営計測画面へ</button>
-            <p class="hint">初期デモ：A=1111 / B=2222 / C=3333。同じ係が別端末で重複ログインしないよう端末ロックを行います。</p>
+            <p class="hint">事務局から個別に案内された数字4桁を入力してください。同じ係の重複ログインはできません。</p>
           </div>
 
           <div id="teamLoginPane" class="login-pane">
@@ -281,12 +284,12 @@
 
           <article class="panel admin-tab-panel" data-admin-category="settings">
             <div class="panel-heading"><h2>アクセスコード設定</h2><span class="mini-badge">SECURITY</span></div>
-            <p>空欄は変更しません。管理者コードは半角数字4桁です。実運用前に初期コードから変更し、再ログインを確認してください。</p>
+            <p>空欄は変更しません。管理者・計測A/B/Cは半角数字4桁です。計測係の初期デモコードは使用できません。実運用前に各コードを設定し、別端末で再ログインを確認してください。</p>
             <div class="code-grid">
               <label>管理者<input id="newAdminCode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
-              <label>計測A<input id="newOpACode" type="password" inputmode="numeric" placeholder="新しいコード" /></label>
-              <label>計測B<input id="newOpBCode" type="password" inputmode="numeric" placeholder="新しいコード" /></label>
-              <label>計測C<input id="newOpCCode" type="password" inputmode="numeric" placeholder="新しいコード" /></label>
+              <label>計測A<input id="newOpACode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
+              <label>計測B<input id="newOpBCode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
+              <label>計測C<input id="newOpCCode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
             </div>
             <div class="action-row wrap"><button class="primary-btn" id="saveAccessCodesBtn">アクセスコードを更新</button><button class="secondary-btn" id="confirmCodesBtn" type="button">初期コード変更済みを確認</button></div>
           </article>
@@ -483,6 +486,8 @@
               <label>チーム数<input id="teamShellCount" type="number" min="1" max="30" placeholder="当日決定" inputmode="numeric" /></label>
               <button class="primary-btn" id="createTeamShellsBtn" type="button">仮チーム・アクセスコードを作成</button>
             </div>
+            <p class="hint">各チームには「チーム登録案内（QR）」を個別に渡すか、トップの「チーム出走登録」から番号とコードを入力してもらいます。</p>
+            <div class="action-row wrap"><button class="secondary-btn" id="printDayprepAppNoticesBtn" type="button">全チーム登録案内（QR）を発行</button></div>
             <div id="teamFormationList" class="team-formation-list"></div>
           </article>
 
@@ -690,6 +695,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.6"></script>
+  <script type="module" src="app.js?v=1.1.7"></script>
 </body>
 </html>
