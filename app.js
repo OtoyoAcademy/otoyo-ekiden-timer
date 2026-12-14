@@ -8,7 +8,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234', A:'1111', B:'2222', C:'3333' };
-const APP_VERSION='1.1.5';
+const APP_VERSION='1.1.6';
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
   6:'#F6AAD2',7:'#88E2DB',8:'#F3B180',9:'#A5BDF3',10:'#D2E58A'
@@ -1510,6 +1510,76 @@ document.getElementById('withdrawTeamSetupBtn')?.addEventListener('click',()=>sa
 document.getElementById('openTeamTimerBtn')?.addEventListener('click',()=>go('team-timer'));
 document.getElementById('teamSetupLogoutBtn')?.addEventListener('click',async()=>{await releaseCurrentLock();go('top');});
 
+
+// ---------- v1.1.6 printable operations manuals ----------
+function manualSection(title,items){return {title,items};}
+function manualDocument(detailed,cfg,legs,version,appUrl){
+  const sec=manualSection;
+  const quick=[{title:'当日の進め方',sub:'本部・チーム・計測係 共通',sections:[
+    sec('01  本部｜受付・チーム編成',[
+      '管理者 → 当日・出走準備。名簿を確認し、欠席者にチェック。当日参加者は氏名を追加。',
+      'チーム数を入力し「仮チーム・アクセスコードを作成」。くじ引き後、名簿の「くじ引き後の所属」で割り当てる。',
+      '各チームへチーム番号とアクセスコードを個別に伝える。']),
+    sec('02  チーム｜出走登録',[
+      'トップ → 計測係 → チーム。チーム番号とコードでログイン。メンバーを確認し、正式チーム名と全区間の走者を登録。',
+      '選手別出走回数を確認して「出走登録を提出」。本部の承認で「出走準備完了」。']),
+    sec('03  本部・計測係｜スタートと計測',[
+      '本部は提出内容を確認し承認。「概要」の本番前チェック、同期状態、全チームの準備を確認して「一斉スタート」。',
+      '計測係は A・B・C の担当でログイン。通過の瞬間に該当チームのボタンを1回押す。誤操作は「直前の記録を取消」。']),
+    sec('04  本部｜競技終了・結果・表彰',[
+      '「競技終了」後、計測管理で欠落・誤記録を確認し修正。結果・表彰で正式結果・個人賞を公開し、証書をPDF・印刷。',
+      'データ管理で現在大会のJSONバックアップを保存。参加者は「参加者・閲覧者」で速報・正式結果を確認。'])],note:'性別・年齢区分は任意。両方設定された選手のみカテゴリー別表彰の対象。大会個人最速・チーム表彰・計測は未設定でも対象。通信が切れたら未送信データが0件になるまで確認する。'}];
+  const full=[
+    {title:'事前準備・大会設定',sub:'01 / 本部・管理者',sections:[
+      sec('大会を準備する',['トップの「管理者」から数字4桁の管理者コードでログイン。大会設定 → 年度別大会管理で現在大会を確認。新年度の場合のみ「新しい大会を作成」。旧大会は過去大会として保存され、参加者・チーム・計測記録は引き継がれない。','大会・申込設定で大会名、開催日、集合時刻、会場、事務局連絡先、区間数（1〜30）、区間距離を設定し「大会設定を保存」。駅伝申込機能・ファンラン機能は運営方法に合わせて設定する。']),
+      sec('アクセスコードを設定する',['大会設定 → アクセスコード設定で管理者・計測A/B/Cの初期コードを変更。管理者は推測されにくい数字4桁。空欄のコードは変更されない。「アクセスコードを更新」後に別端末等で再ログインを確認し「初期コード変更済みを確認」。','管理者コードを5回誤ると全端末の管理者ログインが最初の失敗から最大5分制限される。連続して試さず、事務局でコードを確認する。4桁コードは配布資料に記載しない。']),
+      sec('表彰・証書・広報の事前設定',['結果・表彰 → 正式結果・表彰設定でチーム表彰順位と個人賞の種類を選び保存。表彰状・記録証テンプレート、発行者、印などを確認し、印刷テストを行う。','必要に応じて「申込・参加者」の参加申込QR・ファンラン受付QRをPNG保存。「お知らせ」から案内を投稿し、重要連絡は上部に固定する。']),
+      sec('本番前に確認する',['概要の本番前チェック、同期状態、未送信データ、端末の時刻補正を確認。別端末でチーム出走登録・本部承認・計測・証書発行をリハーサルする。データ管理でJSONバックアップを保存する。'])],note:'新大会作成・初期化・ダミーデータ投入は本番データに影響する操作。大会名と現在のデータを確認し、バックアップを取ってから行う。'},
+    {title:'参加者受付・チーム編成',sub:'02 / 本部・受付係',sections:[
+      sec('参加者名簿を用意する',['管理者 → 当日・出走準備 → ① 事前参加者名簿。「Excelテンプレートをダウンロード」し、氏名を入力。性別・年齢区分は任意で、プルダウンから選択できる。','「Excelを読み込む」で登録。読み込みは新規追加なので、同じファイルを繰り返し読み込むと重複の原因となる。手入力の場合は氏名を入れ「参加者を追加」。名簿の氏名・性別・区分は行ごとに編集できる。']),
+      sec('年齢区分（駅伝）',['未就学 ／ 小学低学年（1・2年） ／ 小学中学年（3・4年） ／ 小学高学年（5・6年） ／ 中学生 ／ 高校生 ／ 一般（～29歳） ／ 一般（30歳～）。性別は男・女、または未設定。','旧「小学生」は学年を確認して新しい区分に変更する。性別・年齢区分のいずれか未設定、または旧区分のままの場合はカテゴリー別表彰の対象外。']),
+      sec('当日、チームを作成する',['受付で欠席チェック・当日参加者の追加を行い、参加人数を確定。② 本部でチーム編成でチーム数（1〜30）を入力し「仮チーム・アクセスコードを作成」。Aチーム・Bチーム…が生成される。','既存のチーム名・走順・アクセスコードは保持される。指定数より多いチームが既にある場合は、申込・参加者の登録チーム管理で確認し、不要チームを削除・保存後に再実行する。']),
+      sec('くじ引き後に選手を振り分ける',['紙等でくじ引きを行い、名簿の「くじ引き後の所属」をチーム番号ごとに選択。欠席チェックで所属を解除できる。②の振分済人数・メンバーを確認。','チーム番号とアクセスコードを各チーム代表者に個別に渡す。仮名と正式名が変わってもチーム番号を基準に確認する。'])],note:'参加者名簿を全削除すると所属・走順も解除される。計測記録がある場合は削除不可。バックアップを取り、本番では誤操作に注意する。'},
+    {title:'チーム出走登録・本部承認',sub:'03 / チーム代表者・本部',sections:[
+      sec('チーム代表者の操作',['トップ → 計測係 → チーム タブ。事務局から受け取ったチーム番号とアクセスコードを入力し「チーム画面へ」。新規コードは4桁。旧6桁コードは再発行するまで利用可能。','チームメンバーを確認し、チーム内で相談して正式チーム名を入力。各区間のプルダウンで走者を選択する。同一選手を複数区間に設定できる。','「選手別 出走回数」を確認。途中なら「下書きを保存」、全区間が埋まったら「出走登録を提出」。出走0回のメンバーや同名チームがある場合は警告を確認する。']),
+      sec('本部の操作',['管理者 → 当日・出走準備 → ③ 出走準備・本部承認。「提出済」のチームを「内容確認」で確認し、問題なければ「承認」。修正が必要なら「差戻し」を選び理由を伝える。','承認すると「出走準備完了」となり計測係画面に表示される。全チームの承認を確認する。メンバー変更で承認が解除された場合は、再提出・再承認を行う。']),
+      sec('提出後のチーム操作',['提出後は編集がロックされる。未承認なら「提出を取り下げる」、差戻し後は修正して再提出。承認後に変更が必要なら本部に連絡する。','出走準備完了後は必要に応じて「チーム参考計測へ」。自分の走順と出走回数をチーム全員で共有する。'])],note:'チーム登録・参考計測は代表端末で行う。端末ロックや通信エラーが出たときは本部に連絡し、別端末で重複操作しない。'},
+    {title:'競技開始・タイム計測',sub:'04 / 本部・計測係 A/B/C',sections:[
+      sec('スタート直前',['本部は全チームの出走準備完了、担当係のログイン、同期状態、計測地点を確認。計測係はトップ → 計測係 → 運営計測係で担当A・B・Cを選び、各自のコードを入力して「運営計測画面へ」。','同じ係は複数端末で重複使用しない。管理者が概要の「一斉スタート」を押すまで計測は開始しない。実際のスタート合図とアプリ操作を合わせる。']),
+      sec('運営計測係の操作',['通過する選手のチーム番号・名前・区間を確認し、計測地点を通過した瞬間に該当チームのボタンを1回押す。最近の計測を確認し、誤操作直後は「直前の記録を取消」。','複数チームが接近した場合も、それぞれの番号を確認して押す。3名計測は中央値、2名計測は平均、1名計測はその値。計測時刻の差が大きいものは本部が確認する。']),
+      sec('チーム参考計測',['出走準備完了後、チーム画面の「チーム参考計測へ」から利用可能。選手が計測地点を通過した瞬間に「通過」を1回押す。誤操作は「直前の記録を取消」。','参考記録は正式記録と別に保存される。正式記録に欠落がある場合のみ、本部が照合して採用する。']),
+      sec('フィニッシュと競技終了',['最終区間の通過を確認。計測係は最近の計測と未送信の状況を確認し、本部へ報告。全チームの競技終了を確認して本部が概要の「競技終了」を押す。'])],note:'通信不良時はアプリを閉じたりブラウザデータを消したりせず、再接続後に未送信データを確認。紙の控えも残して本部へ連絡する。'},
+    {title:'記録確認・結果公開・表彰',sub:'05 / 本部・記録担当',sections:[
+      sec('計測記録を確認する',['管理者 → 計測管理 → 正式通過記録でチーム、区間、走者、時刻、根拠、計測人数・差を照合。必要な場合のみ「時刻修正」（HH:MM:SS.cc）。','誤ったチームを押した記録は「運営側 生計測ログ」で正しいチームに変更または削除。欠落時は「チーム参考計測」で照合し、必要な記録だけ「正式記録に採用」。採用取消も可能。']),
+      sec('表彰候補を確認する',['結果・表彰でチーム順位・個人表彰候補を確認。表彰設定の上位何位、個人賞の種類が正しいか確認する。','同一選手が複数区間を走った場合、個人賞はその選手の最速ラップ1本。全個人表彰を通じて1人1回のみ受賞し、重複時は次の別選手が繰り上がる。同タイムは同順位・同時受賞。','男女別・年代別・年代×男女別は、性別と年齢区分の両方が有効な選手のみ対象。大会個人最速・チーム表彰は未設定でも対象。']),
+      sec('正式結果と証書を発行する',['記録確認を終えて「正式結果を公開」「個人賞を公開」を必要に応じて操作。参加者・閲覧者画面から公開状態を確認する。','表彰状・記録証テンプレートの発行者等を確認。「表彰状を一括PDF・印刷」「チーム記録賞を一括PDF・印刷」「個人記録証を一括PDF・印刷」で発行する。印刷画面からPDF保存も可能。']),
+      sec('大会データを保存する',['データ管理 → 現在大会をJSONバックアップ。必要な計測結果CSV、チーム・走者CSV、申込一覧CSV等も保存し、アクセス権を限定して保管する。'])],note:'速報と正式結果を区別する。公開前に誤記録・欠落・表彰候補を確認し、個人情報を含むファイルの共有先に注意する。'},
+    {title:'補助機能・トラブル対応',sub:'06 / 本部・全係',sections:[
+      sec('お知らせ・参加者閲覧・ファンラン',['お知らせタブで見出し、対象、表示種別、本文を設定し「掲示板に投稿」。参加者・閲覧者はお知らせ、チーム・記録（速報）、公開後の正式結果を閲覧できる。','従来方式の駅伝申込を使用する場合は申込・参加者の申込一覧から内容確認・承認・差戻し。外部申込を手動登録することもできる。当日くじ引き方式と重複登録しない。','ファンラン機能使用時は受付QRまたは本部の「当日受付を追加」。参加済みにすると参加証・メダルの一括出力対象になる。結果・表彰でメダルを印刷する。ファンランの年齢区分は駅伝と異なる。']),
+      sec('トラブル時の確認',['ログイン不可：役割、番号、コード、通信状態を確認。管理者の連続誤入力時は制限解除を待つ。初期コードを使い続けない。','チームが表示されない：所属振分と本部承認、同期状態を確認。計測ボタンが押せない：一斉スタートと競技状態を確認。','同期不良：通信回復後に未送信が0件になるか確認し、本部へ報告。別端末の操作と記録の重複に注意。','印刷不可：ポップアップの許可、OSの印刷機能、A4縦、倍率100%（必要なら用紙に合わせる）、ヘッダー・フッターOFFを確認。PDF保存できない端末ではPCから発行する。']),
+      sec('年度切替・復元・リハーサル',['新大会作成前にバックアップ。過去大会は閲覧専用。復元・初期化は現在大会のデータに影響するため、本番中に試さない。','複数端末で受付→編成→出走登録→承認→一斉スタート→計測→終了→結果公開→証書発行まで確認する。'])],note:'アプリ更新時は最新マニュアルを再発行する。操作や通信の不具合は、端末・画面・発生時刻・対象チーム番号を控えて事務局に連絡する。'}
+  ];
+  const pages=detailed?full:quick;
+  const edition=detailed?'詳細版':'簡易版';
+  const event=cfg.eventName||'駅伝大会';
+  const date=cfg.eventDate||'未設定', assembly=cfg.assemblyTime||'未設定', venue=cfg.venue||'未設定', contact=cfg.contact||'大会事務局';
+  const metadata=`<div class="meta"><span>開催日：${esc(date)}</span><span>集合：${esc(assembly)}</span><span>会場：${esc(venue)}</span><span>区間数：${esc(legs)}</span></div>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(event)} 大会運営マニュアル ${edition}</title><style>
+@page{size:A4 portrait;margin:11mm 12mm}*{box-sizing:border-box}body{margin:0;color:#173249;background:#e8edf1;font-family:"Noto Sans CJK JP","Yu Gothic","Hiragino Sans",Meiryo,sans-serif;font-size:11pt;line-height:1.53;overflow-wrap:anywhere}.toolbar{position:sticky;top:0;z-index:5;background:#173249;color:white;padding:12px;display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap}.toolbar button{font:inherit;font-weight:bold;background:white;color:#173249;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}.sheet{width:210mm;min-height:297mm;padding:11mm 12mm;background:white;margin:12px auto;box-shadow:0 2px 12px #0002;display:flex;flex-direction:column}.eyebrow{font-size:9pt;font-weight:700;letter-spacing:.08em;color:#216d92}.header{border-bottom:2px solid #216d92;padding-bottom:3mm;margin-bottom:3mm}.header h1{font-size:17pt;margin:1mm 0;line-height:1.25}.header h2{font-size:14pt;margin:1mm 0;color:#214f69}.meta{display:flex;flex-wrap:wrap;gap:1mm 4mm;font-size:9pt;color:#40596b}.block{margin:0 0 2.6mm;break-inside:avoid}.block h3{font-size:12pt;background:#e9f2f6;border-left:3px solid #216d92;margin:0 0 1.2mm;padding:1.5mm 2mm}.block ul{margin:0;padding-left:5mm}.block li{padding-left:.6mm;margin:0 0 1.2mm}.note{border:1px solid #acbdc7;padding:2mm 3mm;background:#f6f8fa;font-size:10pt;margin-top:1mm;break-inside:avoid}.footer{border-top:1px solid #b7c6d1;padding-top:2mm;margin-top:auto;font-size:8pt;color:#40596b}.foot-row{display:flex;justify-content:space-between;gap:4mm;flex-wrap:wrap}.footer a{color:inherit}.quick{font-size:12pt}.quick .block{margin-bottom:4mm}.quick .block li{margin-bottom:2mm}.quick .header h1{font-size:20pt}.quick .header h2{font-size:15pt}@media screen and (max-width:850px){.sheet{width:100%;min-height:0;padding:18px;margin:10px auto}.footer{margin-top:16px}.toolbar{font-size:12px}}@media print{body{background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{display:none!important}.sheet{width:auto;min-height:274mm;margin:0;padding:0;box-shadow:none;break-after:page}.sheet:last-child{break-after:auto}.block{break-inside:avoid}.header{break-after:avoid}}
+</style></head><body><div class="toolbar"><button type="button" id="manualPrint">印刷・PDF保存</button><span>A4縦・ヘッダーとフッターOFF推奨</span></div>${pages.map((page,i)=>`<article class="sheet ${detailed?'detail':'quick'}"><header class="header"><div class="eyebrow">EKIDEN / 大会運営マニュアル ${edition}　${esc(page.sub)}</div><h1>${esc(event)}</h1><h2>${esc(page.title)}</h2>${metadata}</header>${page.sections.map(b=>`<section class="block"><h3>${esc(b.title)}</h3><ul>${b.items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></section>`).join('')}<aside class="note"><b>確認・注意：</b>${esc(page.note)}</aside><footer class="footer"><div>お問い合わせ：${esc(contact)}</div><div class="foot-row"><span>アプリ：${esc(appUrl)}</span><span>v${esc(version)} ｜ ${i+1} / ${pages.length}</span></div></footer></article>`).join('')}</body></html>`;
+}
+function openOperationsManual(detailed){
+  if(currentSession?.role!=='admin'){toast('管理者ログインが必要です');return;}
+  const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}
+  const appUrl=new URL('./',window.location.href).href;
+  w.document.open();w.document.write(manualDocument(detailed,state.settings||{},getLegCount(),APP_VERSION,appUrl));w.document.close();
+  w.document.getElementById('manualPrint').addEventListener('click',()=>w.print());
+  // No credential, roster or team data is passed to the printable document.
+  try{w.opener=null;}catch(e){}
+}
+document.getElementById('printQuickManualBtn')?.addEventListener('click',()=>openOperationsManual(false));
+document.getElementById('printDetailedManualBtn')?.addEventListener('click',()=>openOperationsManual(true));
+
 // ---------- v1.0 production readiness / backup ----------
 function productionReadiness(){
   const cfg=state.settings||{},prod=cfg.production||{},ds=courseDistanceSummary();
@@ -1729,7 +1799,7 @@ const initialParams=new URLSearchParams(location.search),initialScreen=initialPa
 
 // ---------- 管理画面カテゴリタブ (v1.0.7) ----------
 const ADMIN_TAB_KEY='ekiden_admin_category_v1';
-const ADMIN_TAB_CAPTIONS={overview:'大会状況・同期状態・本番前チェック',settings:'年度切替・アクセスコード・大会設定',entries:'申込受付・ファンラン・従来方式のチーム登録・QR',dayprep:'事前参加者名簿・当日チーム編成・各チーム出走登録・本部承認',results:'正式結果・表彰設定・表彰状・記録証・ファンランメダル',timing:'計測コード・正式通過・生計測ログ・参考計測',notices:'参加者向けのお知らせを作成・管理',data:'バックアップ・CSV出力・テスト・初期化'};
+const ADMIN_TAB_CAPTIONS={overview:'大会状況・同期状態・本番前チェック',settings:'年度切替・アクセスコード・大会設定',entries:'申込受付・ファンラン・従来方式のチーム登録・QR',dayprep:'事前参加者名簿・当日チーム編成・各チーム出走登録・本部承認',results:'正式結果・表彰設定・表彰状・記録証・ファンランメダル',timing:'計測コード・正式通過・生計測ログ・参考計測',notices:'参加者向けのお知らせを作成・管理',data:'バックアップ・CSV出力・テスト・初期化',manual:'簡易版・詳細版の大会運営マニュアルを発行'};
 function setAdminCategoryTab(tab,save=true){const valid=ADMIN_TAB_CAPTIONS[tab]?tab:'overview';document.querySelectorAll('.admin-category-tab').forEach(btn=>{const active=btn.dataset.adminTab===valid;btn.classList.toggle('active',active);btn.setAttribute('aria-selected',active?'true':'false');});document.querySelectorAll('.admin-tab-panel').forEach(panel=>panel.classList.toggle('admin-tab-visible',panel.dataset.adminCategory===valid));const caption=document.getElementById('adminTabCaption');if(caption)caption.textContent=ADMIN_TAB_CAPTIONS[valid];if(save){try{localStorage.setItem(ADMIN_TAB_KEY,valid);}catch(e){}}}
 function initAdminCategoryTabs(){const tabs=document.getElementById('adminCategoryTabs');if(!tabs)return;tabs.querySelectorAll('.admin-category-tab').forEach(btn=>btn.addEventListener('click',()=>setAdminCategoryTab(btn.dataset.adminTab)));let saved='overview';try{saved=localStorage.getItem(ADMIN_TAB_KEY)||'overview';}catch(e){}setAdminCategoryTab(saved,false);}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initAdminCategoryTabs);else initAdminCategoryTabs();

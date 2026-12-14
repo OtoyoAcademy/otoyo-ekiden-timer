@@ -79,7 +79,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.0 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.6 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -237,6 +237,7 @@
           <button type="button" class="admin-category-tab" data-admin-tab="results">結果・表彰</button>
           <button type="button" class="admin-category-tab" data-admin-tab="timing">計測管理</button>
           <button type="button" class="admin-category-tab" data-admin-tab="data">データ管理</button>
+          <button type="button" class="admin-category-tab" data-admin-tab="manual">マニュアル</button>
         </nav>
         <div class="admin-tab-caption" id="adminTabCaption">大会状況・同期状態・本番前チェック</div>
         <div class="dashboard-grid">
@@ -544,6 +545,16 @@
             </div>
           </article>
 
+          <article class="panel wide admin-tab-panel" data-admin-category="manual">
+            <div class="panel-heading"><h2>大会運営マニュアル発行</h2><span class="mini-badge">A4・PDF／印刷</span></div>
+            <p class="hint">現在の大会設定を反映したマニュアルを発行します。アクセスコード・参加者名簿などの個人情報は掲載しません。</p>
+            <div class="form-grid two">
+              <section class="panel"><h3>簡易版（A4・1枚）</h3><p>当日の流れと、本部・チーム・計測係の基本操作を1枚にまとめています。</p><button class="primary-btn full" type="button" id="printQuickManualBtn">簡易版を発行</button></section>
+              <section class="panel"><h3>詳細版（A4・6ページ）</h3><p>事前準備、チーム編成、出走登録、計測、結果・表彰、トラブル対応までを掲載します。</p><button class="secondary-btn full" type="button" id="printDetailedManualBtn">詳細版を発行</button></section>
+            </div>
+            <p class="hint">発行後のプレビューで「印刷・PDF保存」を押し、印刷先を選択してください。スマートフォンではOS・ブラウザの印刷機能を使用します。</p>
+          </article>
+
           <article class="panel wide danger-zone admin-tab-panel" data-admin-category="data">
             <div class="panel-heading"><h2>テスト・初期化</h2><span class="mini-badge">管理者専用</span></div>
             <p>テスト用の12チーム読込、参加者名簿のみの削除、現在大会全体の初期化ができます。本番運用では誤操作に注意してください。参加者名簿のみ削除では大会設定・チーム枠・アクセスコード等は残ります。過去大会アーカイブも残ります。</p>
@@ -679,6 +690,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.5"></script>
+  <script type="module" src="app.js?v=1.1.6"></script>
 </body>
 </html>
