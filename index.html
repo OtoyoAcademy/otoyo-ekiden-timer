@@ -7,13 +7,17 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.7" />
+  <link rel="stylesheet" href="styles.css?v=1.1.8" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
     @media(max-width:640px){.leg-distance-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;}}
     @media(max-width:420px){.leg-distance-grid{grid-template-columns:1fr!important;}}
   </style>
+<style id="participantFlowStyles">
+.day-flow{max-width:700px;margin:auto;color:#18364d;font-family:"Yu Gothic","Hiragino Sans","Noto Sans CJK JP",sans-serif;line-height:1.5}.day-flow *{box-sizing:border-box}.flow-header{background:#143b5b;color:white;border-radius:16px;padding:18px 22px;margin-bottom:12px}.flow-kicker{font-size:11px;font-weight:bold;letter-spacing:.1em;color:#c7e5fc;margin:0 0 4px}.day-flow h1{font-size:26px;margin:0 0 4px;line-height:1.2}.flow-event{font-size:15px;font-weight:bold;margin:0;overflow-wrap:anywhere}.flow-meta{font-size:12px;margin:5px 0 0;overflow-wrap:anywhere}.flow-intro{font-size:13px;margin:0 0 12px}.flow-list{list-style:none;padding:0;margin:0;display:grid;gap:14px}.flow-item{--phase:#276d99;position:relative;display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;background:white;border:1px solid #d8e5ee;border-left:4px solid var(--phase);border-radius:12px;padding:10px 13px}.flow-item:nth-child(n+3):nth-child(-n+5){--phase:#7652b5}.flow-item:nth-child(n+6):nth-child(-n+7){--phase:#188052}.flow-item:last-child{--phase:#a6661a}.flow-item:not(:last-child):after{content:'↓';position:absolute;bottom:-16px;left:20px;color:#668399;font-size:16px;font-weight:bold;line-height:17px}.flow-number{height:34px;width:34px;display:grid;place-items:center;background:var(--phase);color:white;font-weight:bold;border-radius:50%;font-size:16px}.flow-role{font-size:10px;font-weight:bold;color:var(--phase);display:block}.day-flow h2{font-size:17px;margin:0 0 3px;line-height:1.3}.flow-desc{font-size:13px;margin:0;overflow-wrap:anywhere}.flow-note{font-size:12px;padding:10px 12px;background:#eaf3f9;border-radius:10px;margin:12px 0 0}.flow-footer{font-size:11px;color:#496479;overflow-wrap:anywhere;margin:8px 0 0}.day-flow-actions{max-width:700px;margin:14px auto;display:flex;flex-wrap:wrap;gap:8px}.day-flow-actions button{flex:1 1 170px}.flow-entry-btn{position:relative;z-index:3;margin:0 0 12px;width:100%;border:1px solid #c0d5e5;border-radius:14px;background:#fff;color:#143b5b;font-weight:bold;padding:13px 12px;text-align:center}.flow-entry-btn small{display:block;font-size:11px;color:#496479;margin-top:3px;font-weight:normal}
+@media print{body.flow-print-body{margin:0;padding:0;background:white}.flow-print-body .day-flow{max-width:none;print-color-adjust:exact;-webkit-print-color-adjust:exact}.flow-print-body .flow-header{padding:3mm 4mm;margin-bottom:2.5mm;border-radius:3mm}.flow-print-body .day-flow h1{font-size:18pt}.flow-print-body .flow-kicker,.flow-print-body .flow-meta{font-size:8pt}.flow-print-body .flow-event{font-size:10pt}.flow-print-body .flow-intro{font-size:9pt;margin-bottom:2mm}.flow-print-body .flow-list{gap:2.5mm}.flow-print-body .flow-item{grid-template-columns:8mm minmax(0,1fr);gap:2.5mm;padding:1.7mm 3mm;break-inside:avoid;border-radius:2mm}.flow-print-body .flow-number{width:7mm;height:7mm;font-size:11pt}.flow-print-body .flow-item:not(:last-child):after{left:5mm;bottom:-3.2mm;font-size:11pt;line-height:3.5mm}.flow-print-body .flow-role{font-size:7.5pt}.flow-print-body .day-flow h2{font-size:11pt;margin:0 0 .5mm}.flow-print-body .flow-desc{font-size:9pt;line-height:1.4}.flow-print-body .flow-note{font-size:8.5pt;padding:2mm 3mm;margin-top:2.5mm}.flow-print-body .flow-footer{font-size:8pt;margin-top:1.5mm}.flow-print-body .day-flow-actions{display:none}}
+</style>
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -61,6 +65,7 @@
           </button>
         </div>
 
+        <button class="flow-entry-btn" type="button" data-go="participant-flow">📍 大会当日の流れ<small>受付・くじ引き・チーム登録から解散まで</small></button>
         <div class="role-buttons" aria-label="利用する画面を選択">
           <button class="role-button participant" data-go="participant">
             <span class="role-icon image-icon"><img src="assets/participant-icon.png" alt="" /></span><span class="role-copy"><strong>参加者・閲覧者</strong><small>お知らせ・チーム記録・正式結果</small></span><span class="role-arrow">›</span>
@@ -82,7 +87,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.7 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.8 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -557,6 +562,7 @@
               <section class="panel"><h3>簡易版（A4・1枚）</h3><p>当日の流れと、本部・チーム・計測係の基本操作を1枚にまとめています。</p><button class="primary-btn full" type="button" id="printQuickManualBtn">簡易版を発行</button></section>
               <section class="panel"><h3>詳細版（A4・6ページ）</h3><p>事前準備、チーム編成、出走登録、計測、結果・表彰、トラブル対応までを掲載します。</p><button class="secondary-btn full" type="button" id="printDetailedManualBtn">詳細版を発行</button></section>
             </div>
+            <section class="panel" style="margin-top:12px"><h3>参加者・参加チーム向け 当日の流れ（A4・1枚）</h3><p>受付・くじ引きから走順登録、承認、競技、表彰までを矢印でつないだ配布用ガイドです。</p><button class="secondary-btn full" type="button" data-print-participant-flow>参加者向け大会フローを発行</button></section>
             <p class="hint">発行後のプレビューで「印刷・PDF保存」を押し、印刷先を選択してください。スマートフォンではOS・ブラウザの印刷機能を使用します。</p>
           </article>
 
@@ -648,7 +654,8 @@
       </section>
 
       <!-- PARTICIPANT -->
-      <section id="screen-participant" class="screen participant-screen">
+      <section id="screen-participant-flow" class="screen participant-screen"><div id="participantFlowContent"></div><div class="day-flow-actions"><button class="primary-btn" type="button" data-go="team-login">チーム出走登録へ</button><button class="secondary-btn" type="button" data-go="participant">お知らせ・記録を見る</button><button class="secondary-btn" type="button" data-print-participant-flow>印刷・PDF保存</button></div></section>
+      <section id="screen-participant" class="screen participant-screen"><button class="flow-entry-btn" type="button" data-go="participant-flow">📍 大会当日の流れ<small>受付・くじ引き・チーム登録から解散まで</small></button>
         <article class="panel notice-panel participant-section">
           <div class="participant-section-head">
             <div><small>INFORMATION</small><h2>お知らせ</h2></div>
@@ -695,6 +702,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.7"></script>
+  <script type="module" src="app.js?v=1.1.8"></script>
 </body>
 </html>
