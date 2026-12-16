@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.9" />
+  <link rel="stylesheet" href="styles.css?v=1.1.10" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -87,7 +87,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.9 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.10 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -358,7 +358,7 @@
 
           <article class="panel wide certificate-admin-panel admin-tab-panel" data-admin-category="results">
             <div class="panel-heading"><h2>表彰状・記録証テンプレート</h2><span class="mini-badge online">v1.1.0</span></div>
-            <p class="hint">標準テンプレートをそのまま使用できます。必要に応じてPNGをダウンロードし、Canva・PowerPoint等で編集してから背景画像としてアップロードしてください。完成した証書画像は保存せず、出力時に文字を重ねてPDF化します。</p>
+            <p class="hint">標準テンプレートをそのまま使用できます。オリジナル背景を作る場合は①文字配置ガイドPNGを取得 → ②CanvaでA4縦（210×297mm）のページ全面にガイドを配置・固定 → ③青い領域を避けて装飾 → ④ガイド画像を削除し、背景だけPNGで出力 → ⑤背景をアップロード → ⑥プレビューで確認。文字・記録表・日付・印は発行時にアプリが重ねます。ガイドは完成画像に残さないでください。画像は3MB以下、A4縦比率で保存してください。ファンランのガイドはオリジナル背景用です。</p>
             <div class="certificate-meta-grid">
               <label>主催名<input id="certificateOrganizerName" placeholder="例：大豊学園PTA" /></label>
               <label>発行者名<input id="certificateIssuerName" placeholder="例：大会実行委員長" /></label>
@@ -378,31 +378,31 @@
                 <div class="certificate-template-head"><h3>チーム表彰状</h3><span>総合順位</span></div>
                 <img id="teamAwardTemplatePreview" alt="チーム表彰状テンプレート" />
                 <div class="template-status" id="teamAwardTemplateStatus">標準テンプレート</div>
-                <div class="action-row wrap"><button class="secondary-btn" data-download-cert-template="teamAward" type="button">標準PNGをダウンロード</button><label class="file-btn">編集版をアップロード<input type="file" data-upload-cert-template="teamAward" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="teamAward" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="teamAward" type="button">プレビュー</button></div>
+                <div class="action-row wrap"><button class="primary-btn" data-download-cert-guide="teamAward" type="button">文字配置ガイドPNG</button><button class="secondary-btn" data-download-cert-template="teamAward" type="button">標準PNGをダウンロード</button><label class="file-btn">背景画像をアップロード<input type="file" data-upload-cert-template="teamAward" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="teamAward" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="teamAward" type="button">文字入りプレビュー</button></div>
               </div>
               <div class="certificate-template-card">
                 <div class="certificate-template-head"><h3>チーム記録賞</h3><span>完走チーム全員</span></div>
                 <img id="teamRecordAwardTemplatePreview" alt="チーム記録賞テンプレート" />
                 <div class="template-status" id="teamRecordAwardTemplateStatus">標準テンプレート</div>
-                <div class="action-row wrap"><button class="secondary-btn" data-download-cert-template="teamRecordAward" type="button">標準PNGをダウンロード</button><label class="file-btn">編集版をアップロード<input type="file" data-upload-cert-template="teamRecordAward" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="teamRecordAward" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="teamRecordAward" type="button">プレビュー</button></div>
+                <div class="action-row wrap"><button class="primary-btn" data-download-cert-guide="teamRecordAward" type="button">文字配置ガイドPNG</button><button class="secondary-btn" data-download-cert-template="teamRecordAward" type="button">標準PNGをダウンロード</button><label class="file-btn">背景画像をアップロード<input type="file" data-upload-cert-template="teamRecordAward" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="teamRecordAward" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="teamRecordAward" type="button">文字入りプレビュー</button></div>
               </div>
               <div class="certificate-template-card">
                 <div class="certificate-template-head"><h3>個人賞表彰状</h3><span>最速・年代別等</span></div>
                 <img id="individualAwardTemplatePreview" alt="個人賞表彰状テンプレート" />
                 <div class="template-status" id="individualAwardTemplateStatus">標準テンプレート</div>
-                <div class="action-row wrap"><button class="secondary-btn" data-download-cert-template="individualAward" type="button">標準PNGをダウンロード</button><label class="file-btn">編集版をアップロード<input type="file" data-upload-cert-template="individualAward" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="individualAward" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="individualAward" type="button">プレビュー</button></div>
+                <div class="action-row wrap"><button class="primary-btn" data-download-cert-guide="individualAward" type="button">文字配置ガイドPNG</button><button class="secondary-btn" data-download-cert-template="individualAward" type="button">標準PNGをダウンロード</button><label class="file-btn">背景画像をアップロード<input type="file" data-upload-cert-template="individualAward" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="individualAward" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="individualAward" type="button">文字入りプレビュー</button></div>
               </div>
               <div class="certificate-template-card">
                 <div class="certificate-template-head"><h3>個人記録証</h3><span>区間記録</span></div>
                 <img id="recordCertificateTemplatePreview" alt="個人記録証テンプレート" />
                 <div class="template-status" id="recordCertificateTemplateStatus">標準テンプレート</div>
-                <div class="action-row wrap"><button class="secondary-btn" data-download-cert-template="recordCertificate" type="button">標準PNGをダウンロード</button><label class="file-btn">編集版をアップロード<input type="file" data-upload-cert-template="recordCertificate" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="recordCertificate" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="recordCertificate" type="button">プレビュー</button></div>
+                <div class="action-row wrap"><button class="primary-btn" data-download-cert-guide="recordCertificate" type="button">文字配置ガイドPNG</button><button class="secondary-btn" data-download-cert-template="recordCertificate" type="button">標準PNGをダウンロード</button><label class="file-btn">背景画像をアップロード<input type="file" data-upload-cert-template="recordCertificate" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="recordCertificate" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="recordCertificate" type="button">文字入りプレビュー</button></div>
               </div>
               <div class="certificate-template-card">
                 <div class="certificate-template-head"><h3>ファンラン参加証</h3><span>がんばったで賞</span></div>
                 <img id="funRunAwardTemplatePreview" alt="ファンラン参加証テンプレート" />
                 <div class="template-status" id="funRunAwardTemplateStatus">標準テンプレート</div>
-                <div class="action-row wrap"><button class="secondary-btn" data-download-cert-template="funRunAward" type="button">標準PNGをダウンロード</button><label class="file-btn">編集版をアップロード<input type="file" data-upload-cert-template="funRunAward" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="funRunAward" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="funRunAward" type="button">プレビュー</button></div>
+                <div class="action-row wrap"><button class="primary-btn" data-download-cert-guide="funRunAward" type="button">文字配置ガイドPNG</button><button class="secondary-btn" data-download-cert-template="funRunAward" type="button">標準PNGをダウンロード</button><label class="file-btn">背景画像をアップロード<input type="file" data-upload-cert-template="funRunAward" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="funRunAward" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="funRunAward" type="button">文字入りプレビュー</button></div>
               </div>
             </div>
             <div class="certificate-output-actions">
@@ -486,7 +486,7 @@
           </article>
 
           <article class="panel wide dayprep-panel admin-tab-panel" data-admin-category="dayprep">
-            <div class="panel-heading"><div><h2>② 本部でチーム編成</h2><p class="hint">くじ引き前にチーム数を決め、Aチーム・Bチーム…の仮名とアクセスコードを作成します。くじ引き後は参加者名簿から所属を振り分けます。各チームが正式チーム名・走順・出走回数を自分の端末で登録します。</p></div><span class="mini-badge" id="teamFormationBadge">未編成</span></div>
+            <div class="panel-heading"><div><h2>② 本部でチーム編成</h2><p class="hint">くじ引き前にチーム数を決め、Aチーム・Bチーム…の仮名とアクセスコードを作成します。チームカラーは実際のゼッケン・テープに合わせて変更できます。くじ引き後は参加者名簿から所属を振り分けます。各チームが正式チーム名・走順・出走回数を自分の端末で登録します。</p></div><span class="mini-badge" id="teamFormationBadge">未編成</span></div>
             <div class="team-shell-tools">
               <label>チーム数<input id="teamShellCount" type="number" min="1" max="30" placeholder="当日決定" inputmode="numeric" /></label>
               <button class="primary-btn" id="createTeamShellsBtn" type="button">仮チーム・アクセスコードを作成</button>
@@ -702,6 +702,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.9"></script>
+  <script type="module" src="app.js?v=1.1.10"></script>
 </body>
 </html>
