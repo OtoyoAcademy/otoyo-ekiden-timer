@@ -147,3 +147,7 @@ body{background:radial-gradient(circle at 18% 0%,rgba(22,134,232,.10),transparen
 
 /* v1.1.7: separate team registration entry */
 .role-button.team-entry{order:2;background:linear-gradient(135deg,#8061c5,#6244a7)}.role-button.timer{order:3}.role-button.admin{order:4}
+
+/* v1.1.9 team selection */
+#teamLoginNo{display:block;width:100%;margin-top:6px;border:1px solid #c9d8e3;border-radius:12px;padding:12px;background:#f9fcfe;color:var(--text);font:inherit;font-size:16px;min-height:44px}
+#teamLoginNoHint{margin-top:-3px;margin-bottom:12px}

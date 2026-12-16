@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.8" />
+  <link rel="stylesheet" href="styles.css?v=1.1.9" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -87,7 +87,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.8 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.9 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -226,9 +226,9 @@
 
           <div id="teamLoginPane" class="login-pane">
             <p>チーム名・走順・出走回数の登録に使用します。本部承認後は、必要に応じてチーム参考計測も利用できます。</p>
-            <label>チーム番号<input id="teamLoginNo" inputmode="numeric" placeholder="例：1" /></label>
+            <label>チーム番号<select id="teamLoginNo" aria-describedby="teamLoginNoHint"><option value="">チームを選択</option></select></label><p class="hint" id="teamLoginNoHint" aria-live="polite"></p>
             <label>チーム用アクセスコード<input id="teamLoginCode" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]*" placeholder="4桁コード" /></label>
-            <button class="primary-btn orange full" id="teamEnterBtn">チーム画面へ</button>
+            <button class="primary-btn orange full" id="teamEnterBtn" disabled>チーム画面へ</button>
             <p class="hint">新規発行コードは4桁です。移行直後の旧6桁コードも、4桁へ再発行するまでは利用できます。</p>
           </div>
         </div>
@@ -491,15 +491,15 @@
               <label>チーム数<input id="teamShellCount" type="number" min="1" max="30" placeholder="当日決定" inputmode="numeric" /></label>
               <button class="primary-btn" id="createTeamShellsBtn" type="button">仮チーム・アクセスコードを作成</button>
             </div>
-            <p class="hint">各チームには「チーム登録案内（QR）」を個別に渡すか、トップの「チーム出走登録」から番号とコードを入力してもらいます。</p>
-            <div class="action-row wrap"><button class="secondary-btn" id="printDayprepAppNoticesBtn" type="button">全チーム登録案内（QR）を発行</button></div>
+            <p class="hint">くじ引き前に仮チーム用紙（QR・アクセスコード付き）を印刷し、くじ引き後に各チームへ渡します。QRでチーム番号を選択済みの状態で開けます。</p>
+            <div class="action-row wrap"><button class="secondary-btn" id="printDayprepAppNoticesBtn" type="button">全チームの仮チーム用紙（QR）を印刷</button></div>
             <div id="teamFormationList" class="team-formation-list"></div>
           </article>
 
           <article class="panel wide dayprep-panel admin-tab-panel" data-admin-category="dayprep">
-            <div class="panel-heading"><div><h2>③ 出走準備・本部承認</h2><p class="hint">各チームがチーム名と全区間の走順を入力して「提出」すると、ここに表示されます。本部が確認して承認すると「出走準備完了」となり、計測係画面の対象になります。</p></div><button class="secondary-btn" id="printParticipantFlowBtn" type="button">参加者向け大会フロー A4</button></div>
+            <div class="panel-heading"><div><h2>③ 出走準備・本部承認</h2><p class="hint">各チームが提出したら、正式チーム用紙を印刷して配布します。チーム全員が内容を確認し、本部へ確認完了を伝えたら「配布・確認完了（承認）」を押します。出走準備完了となり、計測係画面に表示されます。</p></div><button class="secondary-btn" id="printParticipantFlowBtn" type="button">参加者向け大会フロー A4</button></div>
             <div class="readiness-legend"><span>編成済</span><span>入力中</span><span>提出済</span><span class="ready">出走準備完了</span></div>
-            <div id="teamSetupStatusList" class="table-wrap"></div>
+            <div class="action-row wrap"><button class="secondary-btn" id="printAllFormalTeamsBtn" type="button" disabled>提出済・承認済の正式チーム用紙を一括印刷</button></div><div id="teamSetupStatusList" class="table-wrap"></div>
           </article>
 
           <article class="panel wide admin-tab-panel" data-admin-category="notices">
@@ -702,6 +702,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.8"></script>
+  <script type="module" src="app.js?v=1.1.9"></script>
 </body>
 </html>

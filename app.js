@@ -8,7 +8,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234' };
-const APP_VERSION='1.1.8';
+const APP_VERSION='1.1.9';
 const weakRolePin=code=>!/^\d{4}$/.test(code)||code==='1234'||/^(\d)\1{3}$/.test(code);
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
@@ -459,6 +459,7 @@ function go(name){
 function renderCurrent(){
   renderSyncStatus();
   renderTopStatus();
+  if(currentScreen==='timer-login')renderTeamLoginOptions();
   if(currentScreen==='entry')renderEntry();
   if(currentScreen==='funrun-entry')renderFunRunEntry();
   if(currentScreen==='admin')renderAdmin();
@@ -477,10 +478,26 @@ document.getElementById('menuBtn').addEventListener('click',async()=>{await rele
 document.getElementById('adminLoginBtn').addEventListener('click',async()=>{
   const code=document.getElementById('adminPin').value.trim();if(!/^\d{4}$/.test(code)){toast('管理者コードは半角数字4桁です');return;}const ok=supabaseMode?await supabaseRoleLogin('admin','admin',code):await verifyCode('admin',code);if(ok){if(!supabaseMode)currentSession={role:'admin'};go('admin');}else toast('アクセスコードが違うか、試行制限中です');
 });
+let pendingQrTeamNo=new URLSearchParams(location.search).get('team')||'';
+let teamLoginListSignature='';
+function renderTeamLoginOptions(){
+  const select=document.getElementById('teamLoginNo'),hint=document.getElementById('teamLoginNoHint'),button=document.getElementById('teamEnterBtn');if(!select)return;
+  const teams=teamList(),items=teams.map(t=>{const no=String(t.teamNo),label=t.provisionalName|| (t.source==='lottery'?provisionalTeamName(no):'');const formal=t.teamName||'';return [no,`${no}番${label?'｜'+label:''}${formal&&formal!==label?'｜'+formal:''}`];});
+  const previous=select.value,signature=JSON.stringify(items);
+  if(signature!==teamLoginListSignature){select.innerHTML='<option value="">チームを選択</option>'+items.map(([no,label])=>`<option value="${esc(no)}">${esc(label)}</option>`).join('');teamLoginListSignature=signature;}
+  const wanted=previous||pendingQrTeamNo;
+  if(wanted&&items.some(([no])=>no===wanted)){select.value=wanted;if(pendingQrTeamNo===wanted)pendingQrTeamNo='';}
+  else select.value='';
+  if(previous&&previous!==select.value)document.getElementById('teamLoginCode').value='';
+  button.disabled=!select.value;
+  hint.textContent=!items.length?'チームがまだ表示されていません。本部のチーム作成・通信同期をお待ちください。':pendingQrTeamNo?'QRのチームが見つかりません。同期を待つか、本部の用紙の番号を選んでください。':'本部から受け取った用紙のチーム番号を選択してください。';
+}
+document.getElementById('teamLoginNo').addEventListener('change',()=>{pendingQrTeamNo='';document.getElementById('teamLoginCode').value='';renderTeamLoginOptions();});
 function selectLoginTab(tab){
   const official=tab==='official';
   document.querySelectorAll('[data-login-tab]').forEach(x=>{const active=x.dataset.loginTab===tab;x.classList.toggle('active',active);x.setAttribute('aria-selected',String(active));});
   document.getElementById('officialLoginPane').classList.toggle('active',official);document.getElementById('teamLoginPane').classList.toggle('active',!official);
+  if(!official)renderTeamLoginOptions();
   const title=official?'計測係ログイン':'チーム出走登録 ログイン';document.getElementById('sharedLoginHeading').textContent=title;document.getElementById('topbarTitle').textContent=title;
 }
 document.querySelectorAll('[data-login-tab]').forEach(btn=>btn.addEventListener('click',()=>selectLoginTab(btn.dataset.loginTab)));
@@ -492,7 +509,7 @@ document.getElementById('timerEnterBtn').addEventListener('click',async()=>{
 });
 document.getElementById('teamEnterBtn').addEventListener('click',async()=>{
   const no=document.getElementById('teamLoginNo').value.trim();const code=document.getElementById('teamLoginCode').value.trim();const t=getTeam(no);
-  if(!t){toast('チーム番号が見つかりません');return;}const ok=supabaseMode?await supabaseRoleLogin('team',String(t.teamNo),code):String(t.accessCode||'')===String(code);if(!ok){toast('チーム用アクセスコードが違います');return;}currentTeamNo=String(t.teamNo);if(!supabaseMode)currentSession={role:'team',id:String(t.teamNo)};if(!(await claimLock('teams',String(t.teamNo)))){if(supabaseMode)await sb.rpc('ekiden_sign_out');toast('このチーム画面は別端末で使用中です');return;}startHeartbeat();go('team-setup');
+  if(!t){toast('チーム番号が見つかりません');return;}const ok=supabaseMode?await supabaseRoleLogin('team',String(t.teamNo),code):String(t.accessCode||'')===String(code);if(!ok){toast('チーム用アクセスコードが違います');return;}currentTeamNo=String(t.teamNo);if(!supabaseMode)currentSession={role:'team',id:String(t.teamNo)};if(!(await claimLock('teams',String(t.teamNo)))){if(supabaseMode)await sb.rpc('ekiden_sign_out');toast('このチーム画面は別端末で使用中です');return;}document.getElementById('teamLoginCode').value='';startHeartbeat();go('team-setup');
 });
 
 async function claimLock(kind,id){
@@ -1198,31 +1215,31 @@ function makeQrDataUrl(text,size=220){
     const canvas=box.querySelector('canvas'),img=box.querySelector('img');return canvas?.toDataURL('image/png')||img?.src||'';
   }catch(e){console.warn('QR generation failed',e);return '';}finally{box.remove();}
 }
-function teamAppRegistrationNoticeHtml(teamNo,qrData){
+function teamAppRegistrationNoticeHtml(teamNo,qrData,provisional=false){
   const t=getTeam(teamNo);if(!t)return '';
   const app=t.sourceApplicationId?state.applications?.[t.sourceApplicationId]:null;
   const cfg=state.settings||{},code=privateTeamCodes[String(t.teamNo)]||t.accessCode||app?.issuedAccessCode||'未設定';
   const appUrl=teamAppLoginUrl(t.teamNo);
   return `<section class="app-notice-sheet">
-    <header class="app-notice-head"><img src="${printEscape(absoluteAppUrl('assets/logo-kanji.png'))}" alt="駅伝"><div><div class="app-notice-event">${printEscape(cfg.eventName||'駅伝大会')}</div><h1>駅伝アプリ 登録・ログインのお知らせ</h1></div></header>
-    <p class="app-notice-lead">大会当日のチーム名・走順登録と、必要に応じたチーム参考計測に使用する駅伝アプリのご案内です。下記のチーム番号とアクセスコードは、チーム内で大切に保管してください。</p>
-    <div class="app-notice-team"><span>チーム名</span><strong>${printEscape(t.teamName||'—')}</strong></div>
+    <header class="app-notice-head"><img src="${printEscape(absoluteAppUrl('assets/logo-kanji.png'))}" alt="駅伝"><div><div class="app-notice-event">${printEscape(cfg.eventName||'駅伝大会')}</div><h1>${provisional?'仮チーム用紙':'駅伝アプリ 登録・ログインのお知らせ'}</h1></div></header>
+    <p class="app-notice-lead">${provisional?'くじ引き前に本部が発行する用紙です。くじ引き後、指定された仮チームに集まり、代表者が下のQRから登録してください。':'大会当日のチーム名・走順登録と、必要に応じたチーム参考計測に使用する駅伝アプリのご案内です。'} アクセスコードはチーム内で大切に保管してください。</p>
+    <div class="app-notice-team"><span>${provisional?'仮チーム名':'チーム名'}</span><strong>${printEscape(provisional?(t.provisionalName||provisionalTeamName(t.teamNo)):(t.teamName||'—'))}</strong></div>
     <div class="app-notice-main">
       <div class="app-notice-qr">${qrData?`<img src="${qrData}" alt="駅伝アプリQR">`:`<div class="qr-fallback">QRを表示できませんでした<br><small>${printEscape(appUrl)}</small></div>`}<b>駅伝アプリを開く</b><small>${printEscape(appUrl)}</small></div>
       <div class="app-notice-credentials"><div><small>チーム番号</small><strong>${printEscape(t.teamNo)}</strong></div><div><small>チーム用アクセスコード</small><strong>${printEscape(code)}</strong></div></div>
     </div>
-    <section class="app-notice-steps"><h2>利用方法</h2><ol><li>QRコードをスマートフォン等で読み取り、駅伝アプリを開きます。</li><li>トップの「チーム出走登録」を選びます。QRから開いた場合は、チームログイン画面が表示されます。</li><li>上記の<strong>チーム番号</strong>と<strong>アクセスコード</strong>を入力してログインします。</li><li>本部から割り当てられたメンバーを確認し、チーム名・全区間の走順・出走回数を登録して本部へ提出します。</li><li>本部が承認すると「出走準備完了」になります。</li><li>必要に応じて、ブラウザのメニューから「ホーム画面に追加」または「アプリをインストール」を行うと、次回から開きやすくなります。</li></ol></section>
+    <section class="app-notice-steps"><h2>利用方法</h2><ol><li>QRコードをスマートフォン等で読み取り、駅伝アプリを開きます。</li><li>トップの「チーム出走登録」を選びます。QRから開いた場合は、チームログイン画面が表示されます。</li><li>上記の<strong>チーム番号</strong>と<strong>アクセスコード</strong>を選択・入力してログインします。</li><li>本部から割り当てられたメンバーを確認し、チーム名・全区間の走順・出走回数を登録して本部へ提出します。</li><li>本部から正式チーム用紙を受け取り、全員で走順と出走回数を確認します。本部へ確認完了を伝え、承認されると「出走準備完了」になります。</li><li>必要に応じて、ブラウザのメニューから「ホーム画面に追加」または「アプリをインストール」を行うと、次回から開きやすくなります。</li></ol></section>
     <div class="app-notice-caution"><strong>ご注意</strong><ul><li>このアクセスコードは、チーム関係者以外には知らせないでください。</li><li>走順は本部承認後に確定します。変更が必要な場合は大会本部へ申し出てください。</li><li>チーム側で計測したタイムはバックアップ用の参考記録です。正式記録は大会運営側の計測を使用します。</li><li>アクセスできない場合やコードを紛失した場合は、大会事務局へご連絡ください。</li></ul></div>
     <table class="app-notice-info"><tbody><tr><th>開催日</th><td>${printEscape(formatEventDateForGuide(cfg.eventDate))}</td><th>会場</th><td>${printEscape(cfg.venue||'未設定')}</td></tr><tr><th>大会事務局</th><td colspan="3">${printEscape(cfg.contact||'大会事務局')}</td></tr></tbody></table>
     <footer>この文書は ${printEscape(cfg.eventName||'駅伝大会')} のチーム用案内です。</footer>
   </section>`;
 }
-function printTeamAppRegistrationNotices(teamNos){
+function printTeamAppRegistrationNotices(teamNos,provisional=false){
   const nos=(teamNos||[]).map(String).filter(no=>getTeam(no));if(!nos.length){toast('印刷するチームがありません');return;}
   const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}
-  const sheets=nos.map(no=>teamAppRegistrationNoticeHtml(no,makeQrDataUrl(teamAppLoginUrl(no),240))).join('');
-  w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>駅伝アプリ 登録・ログインのお知らせ</title><style>
-    @page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}body{margin:0;background:#fff;color:#17324d;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif}.app-notice-sheet{height:277mm;page-break-after:always;padding:2mm 3mm;overflow:hidden}.app-notice-sheet:last-child{page-break-after:auto}.app-notice-head{display:flex;align-items:center;gap:5mm;border-bottom:1.2mm solid #2280c6;padding-bottom:4mm}.app-notice-head img{width:27mm;height:18mm;object-fit:contain}.app-notice-event{font-size:3.3mm;font-weight:800;color:#57758f}.app-notice-head h1{font-size:7.3mm;margin:1mm 0 0}.app-notice-lead{font-size:4mm;line-height:1.7;margin:5mm 1mm}.app-notice-team{display:flex;align-items:center;gap:5mm;border-radius:4mm;background:#eef7ff;padding:4mm 6mm;margin-bottom:5mm}.app-notice-team span{font-size:3.7mm;font-weight:800;color:#5d7890}.app-notice-team strong{font-size:6.2mm}.app-notice-main{display:grid;grid-template-columns:70mm 1fr;gap:8mm;align-items:center}.app-notice-qr{text-align:center;font-size:3.7mm}.app-notice-qr img{width:52mm;height:52mm;display:block;margin:0 auto 2mm}.app-notice-qr>b{display:block}.app-notice-qr>small{display:block;margin-top:1.5mm;font-size:2.3mm;color:#6a7f91;overflow-wrap:anywhere}.qr-fallback{width:52mm;height:52mm;border:1px dashed #9eb5c6;display:flex;align-items:center;justify-content:center;flex-direction:column;margin:0 auto 2mm;font-size:3mm}.app-notice-credentials{display:grid;gap:5mm}.app-notice-credentials>div{border:1mm solid #2387d3;border-radius:4mm;background:#f6fbff;padding:5mm;text-align:center}.app-notice-credentials small{display:block;font-size:3.4mm;font-weight:800;color:#5b7890}.app-notice-credentials strong{display:block;font-size:10mm;letter-spacing:.08em;margin-top:1mm}.app-notice-steps{margin-top:6mm}.app-notice-steps h2{font-size:5mm;margin:0 0 2mm}.app-notice-steps ol{margin:0;padding-left:7mm;font-size:3.7mm;line-height:1.7}.app-notice-caution{margin-top:5mm;background:#fff7ea;border-left:1.5mm solid #f29328;border-radius:1mm;padding:3.5mm 5mm;font-size:3.5mm;line-height:1.55}.app-notice-caution ul{margin:1.5mm 0 0;padding-left:6mm}.app-notice-info{width:100%;border-collapse:collapse;margin-top:5mm;font-size:3.4mm}.app-notice-info th,.app-notice-info td{border:.3mm solid #cbdbe8;padding:2.5mm 3mm}.app-notice-info th{background:#eef5fa;text-align:left;width:16%}.app-notice-sheet footer{text-align:right;font-size:2.8mm;color:#718697;margin-top:4mm}@media print{body{background:#fff}}
+  const sheets=nos.map(no=>teamAppRegistrationNoticeHtml(no,makeQrDataUrl(teamAppLoginUrl(no),240),provisional)).join('');
+  w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${provisional?'仮チーム用紙':'駅伝アプリ 登録・ログインのお知らせ'}</title><style>
+    @page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}body{margin:0;background:#fff;color:#17324d;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif}.app-notice-sheet{page-break-after:always;padding:1mm 3mm}.app-notice-sheet:last-child{page-break-after:auto}.app-notice-head{display:flex;align-items:center;gap:5mm;border-bottom:1.2mm solid #2280c6;padding-bottom:4mm}.app-notice-head img{width:27mm;height:18mm;object-fit:contain}.app-notice-event{font-size:3.3mm;font-weight:800;color:#57758f}.app-notice-head h1{font-size:6.5mm;margin:1mm 0 0}.app-notice-lead{font-size:3.7mm;line-height:1.55;margin:3mm 1mm}.app-notice-team{display:flex;align-items:center;gap:5mm;border-radius:4mm;background:#eef7ff;padding:4mm 6mm;margin-bottom:5mm}.app-notice-team span{font-size:3.7mm;font-weight:800;color:#5d7890}.app-notice-team strong{font-size:6.2mm}.app-notice-main{display:grid;grid-template-columns:70mm 1fr;gap:8mm;align-items:center}.app-notice-qr{text-align:center;font-size:3.7mm}.app-notice-qr img{width:52mm;height:52mm;display:block;margin:0 auto 2mm}.app-notice-qr>b{display:block}.app-notice-qr>small{display:block;margin-top:1.5mm;font-size:2.3mm;color:#6a7f91;overflow-wrap:anywhere}.qr-fallback{width:52mm;height:52mm;border:1px dashed #9eb5c6;display:flex;align-items:center;justify-content:center;flex-direction:column;margin:0 auto 2mm;font-size:3mm}.app-notice-credentials{display:grid;gap:5mm}.app-notice-credentials>div{border:1mm solid #2387d3;border-radius:4mm;background:#f6fbff;padding:5mm;text-align:center}.app-notice-credentials small{display:block;font-size:3.4mm;font-weight:800;color:#5b7890}.app-notice-credentials strong{display:block;font-size:10mm;letter-spacing:.08em;margin-top:1mm}.app-notice-steps{margin-top:6mm}.app-notice-steps h2{font-size:5mm;margin:0 0 2mm}.app-notice-steps ol{margin:0;padding-left:7mm;font-size:3.5mm;line-height:1.5}.app-notice-caution{margin-top:5mm;background:#fff7ea;border-left:1.5mm solid #f29328;border-radius:1mm;padding:3.5mm 5mm;font-size:3.5mm;line-height:1.55}.app-notice-caution ul{margin:1.5mm 0 0;padding-left:6mm}.app-notice-info{width:100%;border-collapse:collapse;margin-top:5mm;font-size:3.4mm}.app-notice-info th,.app-notice-info td{border:.3mm solid #cbdbe8;padding:2.5mm 3mm}.app-notice-info th{background:#eef5fa;text-align:left;width:16%}.app-notice-sheet footer{text-align:right;font-size:2.8mm;color:#718697;margin-top:4mm}@media print{body{background:#fff}}
   </style></head><body>${sheets}<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),350));<\/script></body></html>`);w.document.close();
 }
 
@@ -1463,18 +1480,37 @@ async function createTeamShells(){
 function renderTeamFormationAdmin(){
   const el=document.getElementById('teamFormationList'),badge=document.getElementById('teamFormationBadge');if(!el)return;const teams=teamList();const assigned=participantRosterList().filter(p=>p.teamNo&&!p.absent).length,total=participantRosterList().filter(p=>!p.absent).length;if(badge)badge.textContent=`${teams.length}チーム・${assigned}/${total}人 振分済`;
   if(!teams.length){el.innerHTML='<div class="empty-state">まずチーム数を入力して「仮チーム・アクセスコードを作成」を押してください。</div>';return;}
-  el.innerHTML=teams.map(t=>{const members=teamMembers(t);return `<section class="formation-team-card" style="--team-color:${teamColor(t.teamNo)}"><div class="formation-team-head"><div>${teamColorMark(t.teamNo,'large')}<strong>${esc(t.source==='lottery'?(t.provisionalName||provisionalTeamName(t.teamNo)):'チーム')}（番号 ${esc(t.teamNo)}）</strong><span>${esc(t.teamName||'名称未設定')}${t.source==='lottery'&&!['submitted','approved'].includes(teamSetupStatusKey(t))?'（仮・登録前）':''}</span></div><div><span class="status-chip ${teamSetupStatusKey(t)==='approved'?'approved':'pending'}">${esc(teamSetupStatusLabel(t))}</span><small>コード ${esc(privateTeamCodes[String(t.teamNo)]||t.accessCode||'未取得')}</small><button class="tiny-btn purple" type="button" data-dayprep-app-notice="${esc(t.teamNo)}">チーム登録案内（QR）</button></div></div><div class="formation-members">${members.length?members.map(m=>`<span>${esc(m.name)}</span>`).join(''):'<em>まだメンバーが割り当てられていません</em>'}</div></section>`;}).join('');
+  el.innerHTML=teams.map(t=>{const members=teamMembers(t);return `<section class="formation-team-card" style="--team-color:${teamColor(t.teamNo)}"><div class="formation-team-head"><div>${teamColorMark(t.teamNo,'large')}<strong>${esc(t.source==='lottery'?(t.provisionalName||provisionalTeamName(t.teamNo)):'チーム')}（番号 ${esc(t.teamNo)}）</strong><span>${esc(t.teamName||'名称未設定')}${t.source==='lottery'&&!['submitted','approved'].includes(teamSetupStatusKey(t))?'（仮・登録前）':''}</span></div><div><span class="status-chip ${teamSetupStatusKey(t)==='approved'?'approved':'pending'}">${esc(teamSetupStatusLabel(t))}</span><small>コード ${esc(privateTeamCodes[String(t.teamNo)]||t.accessCode||'未取得')}</small><button class="tiny-btn purple" type="button" data-dayprep-app-notice="${esc(t.teamNo)}">仮チーム用紙（QR）</button></div></div><div class="formation-members">${members.length?members.map(m=>`<span>${esc(m.name)}</span>`).join(''):'<em>まだメンバーが割り当てられていません</em>'}</div></section>`;}).join('');
   el.querySelectorAll('[data-dayprep-app-notice]').forEach(b=>b.addEventListener('click',()=>printDayprepAppNotices([b.dataset.dayprepAppNotice])));
 }
 function renderTeamSetupStatusAdmin(){
-  const el=document.getElementById('teamSetupStatusList');if(!el)return;const teams=teamList();if(!teams.length){el.innerHTML='<div class="empty-state">チーム枠がありません。</div>';return;}
-  el.innerHTML=`<table class="data-table"><thead><tr><th>チーム</th><th>メンバー</th><th>チーム名</th><th>走順</th><th>状態</th><th>操作</th></tr></thead><tbody>${teams.map(t=>{const st=teamSetupStatusKey(t),runners=(t.runners||[]).filter(r=>Number(r.leg)<=getLegCount()),members=teamMembers(t);return `<tr><td>${teamColorMark(t.teamNo)}<b>${esc(t.teamNo)}</b></td><td>${members.length}人</td><td>${esc(t.teamName||'未設定')}</td><td>${runners.length}/${getLegCount()}区間</td><td><span class="status-chip ${st==='approved'?'approved':st==='returned'?'returned':'pending'}">${esc(teamSetupStatusLabel(t))}</span></td><td>${st==='submitted'?`<button class="tiny-btn green" data-approve-setup="${esc(t.teamNo)}">承認</button> <button class="tiny-btn" data-return-setup="${esc(t.teamNo)}">差戻し</button>`:''}<button class="tiny-btn blue" data-view-setup="${esc(t.teamNo)}">内容確認</button></td></tr>`;}).join('')}</tbody></table>`;
+  const el=document.getElementById('teamSetupStatusList');if(!el)return;const teams=teamList();document.getElementById('printAllFormalTeamsBtn').disabled=!teams.some(canPrintFormalTeam);if(!teams.length){el.innerHTML='<div class="empty-state">チーム枠がありません。</div>';return;}
+  el.innerHTML=`<table class="data-table"><thead><tr><th>チーム</th><th>メンバー</th><th>チーム名</th><th>走順</th><th>状態</th><th>操作</th></tr></thead><tbody>${teams.map(t=>{const st=teamSetupStatusKey(t),runners=(t.runners||[]).filter(r=>Number(r.leg)<=getLegCount()),members=teamMembers(t);return `<tr><td>${teamColorMark(t.teamNo)}<b>${esc(t.teamNo)}</b></td><td>${members.length}人</td><td>${esc(t.teamName||'未設定')}</td><td>${runners.length}/${getLegCount()}区間</td><td><span class="status-chip ${st==='approved'?'approved':st==='returned'?'returned':'pending'}">${esc(teamSetupStatusLabel(t))}</span></td><td>${st==='submitted'?`<button class="tiny-btn green" data-approve-setup="${esc(t.teamNo)}">配布・確認完了（承認）</button> <button class="tiny-btn" data-return-setup="${esc(t.teamNo)}">差戻し</button>`:''}<button class="tiny-btn blue" data-view-setup="${esc(t.teamNo)}">内容確認</button> ${canPrintFormalTeam(t)?`<button class="tiny-btn purple" data-print-formal-team="${esc(t.teamNo)}">正式チーム用紙</button>`:''}</td></tr>`;}).join('')}</tbody></table>`;
   el.querySelectorAll('[data-approve-setup]').forEach(b=>b.addEventListener('click',()=>approveTeamSetup(b.dataset.approveSetup)));
   el.querySelectorAll('[data-return-setup]').forEach(b=>b.addEventListener('click',()=>returnTeamSetup(b.dataset.returnSetup)));
   el.querySelectorAll('[data-view-setup]').forEach(b=>b.addEventListener('click',()=>previewTeamSetup(b.dataset.viewSetup)));
+  el.querySelectorAll('[data-print-formal-team]').forEach(b=>b.addEventListener('click',()=>printFormalTeamSheets([b.dataset.printFormalTeam])));
 }
+function canPrintFormalTeam(t){return !!t&&['submitted','approved'].includes(teamSetupStatusKey(t));}
+function formalTeamSheetHtml(t){
+  const cfg=state.settings||{},runners=t.runners||[],members=teamMembers(t),count=getLegCount();
+  const byLeg=new Map(runners.map(r=>[Number(r.leg),r]));
+  const rows=(start,end)=>Array.from({length:end-start+1},(_,i)=>{const leg=start+i,r=byLeg.get(leg)||{};return `<tr><td>${leg}</td><td>${esc(legDistanceLabel(leg)||'—')}</td><td>${esc(r.name||'未登録')}</td><td>□</td></tr>`;}).join('');
+  const runCount=m=>runners.filter(r=>Number(r.leg)>=1&&Number(r.leg)<=count&&(r.participantId?String(r.participantId)===String(m.id):r.name===m.name)).length;
+  const roster=members.map(m=>`<div class="formal-member"><span>${esc(m.name)}</span><b>${runCount(m)}回</b></div>`).join('')||'<p>メンバー未登録</p>';
+  const table=(start,end)=>`<table><thead><tr><th>区間</th><th>距離</th><th>走者氏名</th><th>確認</th></tr></thead><tbody>${rows(start,end)}</tbody></table>`;
+  const split=Math.ceil(count/2),approved=teamSetupStatusKey(t)==='approved',issued=new Date().toLocaleString('ja-JP');
+  return `<section class="formal-sheet"><header><div>${esc(cfg.eventName||'駅伝大会')} ／ ${esc(formatEventDateForGuide(cfg.eventDate))}</div><h1>正式チーム用紙</h1><span class="formal-status">${approved?'本部承認済・再発行':'提出済・配布確認用（未承認）'}</span></header><div class="formal-team"><div><small>チーム番号・仮チーム名</small><strong>${esc(t.teamNo)}番 ${esc(t.provisionalName||(t.source==='lottery'?provisionalTeamName(t.teamNo):''))}</strong></div><div><small>正式チーム名</small><strong>${esc(t.teamName||'未設定')}</strong></div></div><p class="formal-guide">全員で氏名・走順・出走回数を確認してください。修正が必要なときは本部へ申し出て、修正後の用紙を受け取ってください。</p><h2>走順（全${count}区間）</h2><div class="formal-order">${table(1,split)}${split<count?table(split+1,count):''}</div><h2>メンバー・出走回数（${members.length}人）</h2><div class="formal-members">${roster}</div><section class="formal-check"><b>チーム内確認</b><div>□ チーム名・メンバー　 □ 全区間の走順　 □ 出走回数</div><div>代表者確認：＿＿＿＿＿＿＿＿　 本部確認：＿＿＿＿＿＿＿＿</div><p>確認が済んだら本部へ伝えてください。本部承認後、出走準備に進みます。</p></section><footer>発行：${esc(issued)}　｜　チーム内で共有してください。修正後は旧用紙を破棄してください。</footer></section>`;
+}
+function printFormalTeamSheets(nos){
+  if(currentSession?.role!=='admin'){toast('管理者のみ発行できます');return;}
+  const teams=(nos||[]).map(getTeam).filter(canPrintFormalTeam);if(!teams.length){toast('提出済・承認済のチームがありません');return;}
+  const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}
+  w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>正式チーム用紙</title><style>@page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}body{margin:0;color:#17324d;background:#fff;font-family:"Yu Gothic",Meiryo,"Noto Sans CJK JP",sans-serif;font-size:10pt}.formal-sheet{break-after:page}.formal-sheet:last-of-type{break-after:auto}header{border-bottom:2px solid #2473ad;padding:0 0 2mm;position:relative}header div{font-size:10pt;font-weight:bold}h1{font-size:22pt;margin:1mm 0}h2{font-size:12pt;margin:3mm 0 1.5mm}.formal-status{font-size:10pt;font-weight:bold;border:1px solid #718da4;padding:1mm 2mm;display:inline-block}.formal-team{display:grid;grid-template-columns:1fr 2fr;gap:3mm;margin:3mm 0}.formal-team>div{border:1px solid #b3cadb;padding:3mm;overflow-wrap:anywhere}.formal-team small{display:block;font-size:9pt}.formal-team strong{display:block;font-size:16pt}.formal-guide{font-size:10pt;margin:2mm 0}.formal-order{display:grid;grid-template-columns:1fr 1fr;gap:3mm;align-items:start}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:9pt}th,td{border:1px solid #b8cbd9;padding:1mm;overflow-wrap:anywhere;line-height:1.3}th{background:#eaf3fa;text-align:left}th:nth-child(1){width:12%}th:nth-child(2){width:19%}th:nth-child(4){width:12%}td:last-child{text-align:center}tr{break-inside:avoid}.formal-members{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1mm 3mm}.formal-member{display:flex;justify-content:space-between;gap:1mm;border-bottom:1px solid #d6e1e9;padding:1mm;font-size:9pt;overflow-wrap:anywhere;break-inside:avoid}.formal-member span{min-width:0}.formal-member b{white-space:nowrap}.formal-check{margin-top:3mm;border:1px solid #a8b7c6;padding:2mm 3mm;line-height:1.6;break-inside:avoid}.formal-check p{margin:0;font-size:9pt}footer{font-size:8pt;margin-top:2mm;color:#526c80}.print-controls{margin:8px} @media print{.print-controls{display:none}} </style></head><body><div class="print-controls"><button onclick="window.print()">印刷・PDF保存</button></div>${teams.map(formalTeamSheetHtml).join('')}<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),350));<\/script></body></html>`);w.document.close();
+}
+document.getElementById('printAllFormalTeamsBtn')?.addEventListener('click',()=>printFormalTeamSheets(teamList().filter(canPrintFormalTeam).map(t=>t.teamNo)));
 function previewTeamSetup(no){const t=getTeam(no);if(!t)return;const runners=(t.runners||[]).slice().sort((a,b)=>Number(a.leg)-Number(b.leg));const text=[`チーム${t.teamNo} ${t.teamName||'（名称未設定）'}`,`状態：${teamSetupStatusLabel(t)}`,`メンバー：${teamMembers(t).map(m=>m.name).join('、')||'未登録'}`,'',...Array.from({length:getLegCount()},(_,i)=>{const r=runners.find(x=>Number(x.leg)===i+1);return `第${i+1}区間：${r?.name||'未登録'}`;})].join('\n');alert(text);}
-function approveTeamSetup(no){const t=getTeam(no);if(!t||teamSetupStatusKey(t)!=='submitted')return;const filled=(t.runners||[]).filter(r=>r.name&&Number(r.leg)<=getLegCount()).length;if(filled<getLegCount()){toast('全区間の走者が登録されていません');return;}if(!confirm(`チーム${no}「${t.teamName||'名称未設定'}」を承認し、出走準備完了にしますか？`))return;const next={...(state.teams||{}),[teamKey(no)]:{...t,setupStatus:'approved',setupApprovedAt:syncedNow(),setupUpdatedAt:syncedNow()}};queueWrite('teams',next);toast('出走準備完了にしました');}
+function approveTeamSetup(no){const t=getTeam(no);if(!t||teamSetupStatusKey(t)!=='submitted')return;const filled=(t.runners||[]).filter(r=>r.name&&Number(r.leg)<=getLegCount()).length;if(filled<getLegCount()){toast('全区間の走者が登録されていません');return;}if(!confirm(`チーム${no}「${t.teamName||'名称未設定'}」の最新の正式チーム用紙を配布し、チーム全員が氏名・走順・出走回数を確認しましたか？\n\n修正がなければOKを押してください。出走準備完了になります。`))return;const next={...(state.teams||{}),[teamKey(no)]:{...t,setupStatus:'approved',setupApprovedAt:syncedNow(),setupUpdatedAt:syncedNow()}};queueWrite('teams',next);toast('出走準備完了にしました');}
 function returnTeamSetup(no){const t=getTeam(no);if(!t)return;const reason=prompt('差戻し理由（任意）','走順・チーム名を確認してください')??null;if(reason===null)return;const next={...(state.teams||{}),[teamKey(no)]:{...t,setupStatus:'returned',setupReturnReason:reason,setupUpdatedAt:syncedNow()}};queueWrite('teams',next);toast('チームへ差し戻しました');}
 let teamSetupRenderKey='';
 function currentTeamSetupMembers(){const t=getTeam(currentTeamNo);return teamMembers(t);}
@@ -1483,7 +1519,7 @@ function renderTeamSetup(){
   const renderKey=JSON.stringify([t.teamNo,t.teamName,t.provisionalName,st,t.setupReturnReason,members,t.runners,getLegCount(),Array.from({length:getLegCount()},(_,i)=>getLegDistance(i+1))]);
   if(renderKey===teamSetupRenderKey)return;teamSetupRenderKey=renderKey;
   noEl.textContent=t.source==='lottery'?`${t.provisionalName||provisionalTeamName(t.teamNo)}（番号 ${t.teamNo}）`:`チーム ${t.teamNo}`;head.textContent=t.teamName||'チーム名・走順の登録';const status=document.getElementById('teamSetupStatus');status.textContent=teamSetupStatusLabel(t);status.className='status-chip '+(st==='approved'?'approved':st==='returned'?'returned':'pending');
-  const msg=document.getElementById('teamSetupMessage');msg.textContent=st==='approved'?'本部承認済みです。出走準備完了です。':st==='submitted'?'本部へ提出済みです。承認をお待ちください。':st==='returned'?`本部から差し戻されました。${t.setupReturnReason||'内容を確認して再提出してください。'}`:members.length?'仮チーム名を確認し、チームで相談して正式チーム名と全区間の走順を登録してください。':'本部がメンバーを振り分けるまでお待ちください。';
+  const msg=document.getElementById('teamSetupMessage');msg.textContent=st==='approved'?'本部承認済みです。出走準備完了です。':st==='submitted'?'本部へ提出済みです。正式チーム用紙を受け取ったら全員で内容を確認し、本部へ確認完了を伝えてください。':st==='returned'?`本部から差し戻されました。${t.setupReturnReason||'内容を確認して再提出してください。'}`:members.length?'仮チーム名を確認し、チームで相談して正式チーム名と全区間の走順を登録してください。':'本部がメンバーを振り分けるまでお待ちください。';
   const name=document.getElementById('teamSetupName');name.value=t.teamName||'';name.disabled=locked||!members.length;
   document.getElementById('teamMemberCount').textContent=`${members.length}人`;document.getElementById('teamMemberChips').innerHTML=members.length?members.map(m=>`<span>${esc(m.name)}<small>${esc([normalizeSex(m.sex),m.ageGroup].filter(Boolean).join('・'))}</small></span>`).join(''):'<div class="empty-state">まだメンバーが割り当てられていません。</div>';
   const byLeg=new Map((t.runners||[]).map(r=>[Number(r.leg),r])),rows=document.getElementById('teamRunOrderRows');rows.innerHTML=Array.from({length:getLegCount()},(_,i)=>{const leg=i+1,r=byLeg.get(leg)||{},opts=members.map(m=>`<option value="${esc(m.id)}" ${String(r.participantId||'')===String(m.id)?'selected':''}>${esc(m.name)}${m.ageGroup?`（${esc(m.ageGroup)}）`:''}</option>`).join('');return `<div class="team-run-order-row"><div><strong>${esc(legLabel(leg))}</strong><small>${esc(legDistanceLabel(leg)||'距離未設定')}</small></div><select data-team-runner-leg="${leg}" ${locked||!members.length?'disabled':''}><option value="">走者を選択</option>${opts}</select></div>`;}).join('');rows.querySelectorAll('[data-team-runner-leg]').forEach(x=>x.addEventListener('change',renderTeamRunCounts));
@@ -1506,10 +1542,10 @@ function participantFlowHtml(){
  const cfg=state.settings||{},date=cfg.eventDate?formatShortDate(cfg.eventDate):'開催日未設定',assembly=cfg.assemblyTime||'時刻未設定',venue=cfg.venue||'会場未設定';
  const steps=[
  ['全員','集合・受付','大会案内で集合時刻・場所を確認し、受付で参加を伝えます。'],
- ['全員','くじ引き・チーム決定','くじを引き、本部の指示に従ってAチーム、Bチームなどの仮チームに集まります。'],
- ['チーム代表者','アプリにログイン','本部からチーム番号・アクセスコード・QR案内を受け取ります。QRを読むか、トップの「チーム出走登録」からログインします。'],
+ ['全員','くじ引き・チーム決定','くじを引き、指定された仮チームに集まります。本部がくじ引き前に用意した仮チーム用紙を受け取ります。'],
+ ['チーム代表者','アプリにログイン','仮チーム用紙のQRを読み、番号を確認してアクセスコードを入力します。トップの「チーム出走登録」から番号を選択しても入れます。'],
  ['チーム全員＋代表者','チーム名・走順を決めて提出','みんなで正式チーム名と全'+getLegCount()+'区間の走者を決めます。代表者が入力し、選手別出走回数を確認して「出走登録を提出」を押します。同じ人が複数区間を走っても構いません。'],
- ['代表者・本部','承認を確認する','「出走準備完了」になれば登録完了。差戻しの場合は修正・再提出します。承認後の変更は本部に申し出てください。'],
+ ['代表者・本部','正式チーム用紙を確認','本部から正式チーム用紙を受け取り、全員で氏名・走順・出走回数を確認。本部に確認完了を伝え、「出走準備完了」を確認します。修正は本部へ。'],
  ['全員','スタートに備える','担当区間と前後の走者を確認し、準備運動を行います。第1区間の走者は係の指示でスタート位置へ。'],
  ['全員','レース・タスキリレー','前走者の状況を確認し、タスキを受け渡します。必要に応じて「チーム参考計測へ」から参考タイムを記録できます。正式記録は本部が計測します。'],
  ['全員','結果確認・表彰・解散','アプリの「参加者・閲覧者」で公開された正式結果を確認。表彰・記録証は本部の案内に従い、閉会後に解散します。']];
@@ -1523,7 +1559,7 @@ document.getElementById('downloadParticipantExcelBtn')?.addEventListener('click'
 document.getElementById('participantExcelInput')?.addEventListener('change',async e=>{const f=e.target.files?.[0];if(f)await importParticipantFile(f);e.target.value='';});
 document.getElementById('exportParticipantExcelBtn')?.addEventListener('click',exportParticipantRosterExcel);
 document.getElementById('createTeamShellsBtn')?.addEventListener('click',createTeamShells);
-function printDayprepAppNotices(nos){if(!nos.length){toast('先に仮チームを作成してください');return;}if(nos.some(no=>{const t=getTeam(no);return !t||!(privateTeamCodes[String(no)]||t.accessCode||state.applications?.[t.sourceApplicationId]?.issuedAccessCode);})){toast('チームコードを取得できません。同期状態を確認してください');return;}printTeamAppRegistrationNotices(nos);}
+function printDayprepAppNotices(nos){if(!nos.length){toast('先に仮チームを作成してください');return;}if(nos.some(no=>{const t=getTeam(no);return !t||!(privateTeamCodes[String(no)]||t.accessCode||state.applications?.[t.sourceApplicationId]?.issuedAccessCode);})){toast('チームコードを取得できません。同期状態を確認してください');return;}printTeamAppRegistrationNotices(nos,true);}
 document.getElementById('printDayprepAppNoticesBtn')?.addEventListener('click',()=>printDayprepAppNotices(teamList().map(t=>t.teamNo)));
 document.getElementById('printParticipantFlowBtn')?.addEventListener('click',printParticipantFlow);
 document.querySelectorAll('[data-print-participant-flow]').forEach(b=>b.addEventListener('click',printParticipantFlow));
@@ -1542,12 +1578,12 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
     sec('01  本部｜受付・チーム編成',[
       '管理者 → 当日・出走準備。名簿を確認し、欠席者にチェック。当日参加者は氏名を追加。',
       'チーム数を入力し「仮チーム・アクセスコードを作成」。くじ引き後、名簿の「くじ引き後の所属」で割り当てる。',
-      '各チームへチーム番号とアクセスコードを個別に伝える。']),
+      'くじ引き前に仮チーム用紙（QR・コード付き）を印刷し、くじ引き後に各チームへ渡す。']),
     sec('02  チーム｜出走登録',[
-      'トップ → チーム出走登録。チーム番号とコードでログイン。メンバーを確認し、正式チーム名と全区間の走者を登録。',
-      '選手別出走回数を確認して「出走登録を提出」。本部の承認で「出走準備完了」。']),
+      'トップ → チーム出走登録。チーム番号を選択し、コードでログイン。メンバーを確認し、正式チーム名と全区間の走者を登録。',
+      '選手別出走回数を確認して「出走登録を提出」。本部が正式チーム用紙を印刷・配布。チーム全員の確認後、本部承認で「出走準備完了」。']),
     sec('03  本部・計測係｜スタートと計測',[
-      '本部は提出内容を確認し承認。「概要」の本番前チェック、同期状態、全チームの準備を確認して「一斉スタート」。',
+      '本部は正式チーム用紙の配布・チーム内確認後に承認。「概要」の本番前チェック、同期状態、全チームの準備を確認して「一斉スタート」。',
       '計測係は A・B・C の担当でログイン。通過の瞬間に該当チームのボタンを1回押す。誤操作は「直前の記録を取消」。']),
     sec('04  本部｜競技終了・結果・表彰',[
       '「競技終了」後、計測管理で欠落・誤記録を確認し修正。結果・表彰で正式結果・個人賞を公開し、証書をPDF・印刷。',
@@ -1562,10 +1598,10 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
       sec('参加者名簿を用意する',['管理者 → 当日・出走準備 → ① 事前参加者名簿。「Excelテンプレートをダウンロード」し、氏名を入力。性別・年齢区分は任意で、プルダウンから選択できる。','「Excelを読み込む」で登録。読み込みは新規追加なので、同じファイルを繰り返し読み込むと重複の原因となる。手入力の場合は氏名を入れ「参加者を追加」。名簿の氏名・性別・区分は行ごとに編集できる。']),
       sec('年齢区分（駅伝）',['未就学 ／ 小学低学年（1・2年） ／ 小学中学年（3・4年） ／ 小学高学年（5・6年） ／ 中学生 ／ 高校生 ／ 一般（～29歳） ／ 一般（30歳～）。性別は男・女、または未設定。','旧「小学生」は学年を確認して新しい区分に変更する。性別・年齢区分のいずれか未設定、または旧区分のままの場合はカテゴリー別表彰の対象外。']),
       sec('当日、チームを作成する',['受付で欠席チェック・当日参加者の追加を行い、参加人数を確定。② 本部でチーム編成でチーム数（1〜30）を入力し「仮チーム・アクセスコードを作成」。Aチーム・Bチーム…が生成される。','既存のチーム名・走順・アクセスコードは保持される。指定数より多いチームが既にある場合は、申込・参加者の登録チーム管理で確認し、不要チームを削除・保存後に再実行する。']),
-      sec('くじ引き後に選手を振り分ける',['紙等でくじ引きを行い、名簿の「くじ引き後の所属」をチーム番号ごとに選択。欠席チェックで所属を解除できる。②の振分済人数・メンバーを確認。','②のチーム登録案内（QR）を発行し、チーム番号とアクセスコードを各チーム代表者に個別に渡す。仮名と正式名が変わってもチーム番号を基準に確認する。'])],note:'参加者名簿を全削除すると所属・走順も解除される。計測記録がある場合は削除不可。バックアップを取り、本番では誤操作に注意する。'},
+      sec('くじ引き後に選手を振り分ける',['紙等でくじ引きを行い、名簿の「くじ引き後の所属」をチーム番号ごとに選択。欠席チェックで所属を解除できる。②の振分済人数・メンバーを確認。','くじ引き前に②の仮チーム用紙（QR）を一括または個別に印刷。くじ引き後、各チーム代表者に渡す。仮名と正式名が変わってもチーム番号を基準に確認する。'])],note:'参加者名簿を全削除すると所属・走順も解除される。計測記録がある場合は削除不可。バックアップを取り、本番では誤操作に注意する。'},
     {title:'チーム出走登録・本部承認',sub:'03 / チーム代表者・本部',sections:[
-      sec('チーム代表者の操作',['トップ → チーム出走登録（または個別案内のQR）。事務局から受け取ったチーム番号とアクセスコードを入力し「チーム画面へ」。新規コードは4桁。旧6桁コードは再発行するまで利用可能。','チームメンバーを確認し、チーム内で相談して正式チーム名を入力。各区間のプルダウンで走者を選択する。同一選手を複数区間に設定できる。','「選手別 出走回数」を確認。途中なら「下書きを保存」、全区間が埋まったら「出走登録を提出」。出走0回のメンバーや同名チームがある場合は警告を確認する。']),
-      sec('本部の操作',['管理者 → 当日・出走準備 → ③ 出走準備・本部承認。「提出済」のチームを「内容確認」で確認し、問題なければ「承認」。修正が必要なら「差戻し」を選び理由を伝える。','承認すると「出走準備完了」となり計測係画面に表示される。全チームの承認を確認する。メンバー変更で承認が解除された場合は、再提出・再承認を行う。']),
+      sec('チーム代表者の操作',['トップ → チーム出走登録（または個別案内のQR）。事務局から受け取ったチーム番号を選択し、アクセスコードを入力して「チーム画面へ」。QR経由は番号が自動選択される。新規コードは4桁。旧6桁コードは再発行するまで利用可能。','チームメンバーを確認し、チーム内で相談して正式チーム名を入力。各区間のプルダウンで走者を選択する。同一選手を複数区間に設定できる。','「選手別 出走回数」を確認。途中なら「下書きを保存」、全区間が埋まったら「出走登録を提出」。出走0回のメンバーや同名チームがある場合は警告を確認する。']),
+      sec('本部の操作',['管理者 → 当日・出走準備 → ③ 出走準備・本部承認。「提出済」のチームの正式チーム用紙を個別または一括印刷・配布。チーム全員が確認し、本部へ確認完了を伝えたら「配布・確認完了（承認）」。修正は「差戻し」→再提出→再印刷・配布。','承認すると「出走準備完了」となり計測係画面に表示される。全チームの承認を確認する。メンバー変更で承認が解除された場合は、再提出・再承認を行う。']),
       sec('提出後のチーム操作',['提出後は編集がロックされる。未承認なら「提出を取り下げる」、差戻し後は修正して再提出。承認後に変更が必要なら本部に連絡する。','出走準備完了後は必要に応じて「チーム参考計測へ」。自分の走順と出走回数をチーム全員で共有する。'])],note:'チーム登録・参考計測は代表端末で行う。端末ロックや通信エラーが出たときは本部に連絡し、別端末で重複操作しない。'},
     {title:'競技開始・タイム計測',sub:'04 / 本部・計測係 A/B/C',sections:[
       sec('スタート直前',['本部は全チームの出走準備完了、担当係のログイン、同期状態、計測地点を確認。計測係はトップ → 計測係 → 運営計測係で担当A・B・Cを選び、各自のコードを入力して「運営計測画面へ」。','同じ係は複数端末で重複使用しない。管理者が概要の「一斉スタート」を押すまで計測は開始しない。実際のスタート合図とアプリ操作を合わせる。']),
@@ -1817,7 +1853,7 @@ window.addEventListener('storage',e=>{if(supabaseMode)return;if(e.key===STORAGE_
 window.addEventListener('beforeunload',()=>{});
 
 renderElapsed();renderSyncStatus();initSupabase();
-const initialParams=new URLSearchParams(location.search),initialScreen=initialParams.get('screen');if(initialScreen==='participant-flow')go('participant-flow');else if(initialScreen==='entry')go('entry');else if(initialScreen==='funrun')go('funrun-entry');else if(initialScreen==='timer-login'){go('timer-login');if(initialParams.get('role')==='team')setTimeout(()=>{document.querySelector('[data-login-tab="team"]')?.click();const no=document.getElementById('teamLoginNo');if(no&&initialParams.get('team'))no.value=initialParams.get('team');},0);}else renderTopStatus();
+const initialParams=new URLSearchParams(location.search),initialScreen=initialParams.get('screen');if(initialScreen==='participant-flow')go('participant-flow');else if(initialScreen==='entry')go('entry');else if(initialScreen==='funrun')go('funrun-entry');else if(initialScreen==='timer-login'){go(initialParams.get('role')==='team'?'team-login':'timer-login');}else renderTopStatus();
 
 
 // ---------- 管理画面カテゴリタブ (v1.0.7) ----------
