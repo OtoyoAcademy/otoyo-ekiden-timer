@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.10" />
+  <link rel="stylesheet" href="styles.css?v=1.1.11" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -87,7 +87,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.10 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.11 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -290,6 +290,12 @@
           <article class="panel admin-tab-panel" data-admin-category="settings">
             <div class="panel-heading"><h2>アクセスコード設定</h2><span class="mini-badge">SECURITY</span></div>
             <p>空欄は変更しません。管理者・計測A/B/Cは半角数字4桁です。計測係の初期デモコードは使用できません。実運用前に各コードを設定し、別端末で再ログインを確認してください。</p>
+            <div class="current-code-panel">
+              <div class="action-row wrap"><button class="secondary-btn" id="revealRoleCodesBtn" type="button">現在のアクセスコードを表示</button><button class="secondary-btn hidden" id="hideRoleCodesBtn" type="button">非表示にする</button></div>
+              <div id="currentRoleCodes" class="current-role-codes" aria-live="polite">安全のため非表示にしています。</div>
+              <p class="hint">旧版で設定したコードは復元できません。同じコードを再入力して更新するか、新しいコードを設定してください。表示は60秒で消えます。</p>
+            </div>
+            <h3>アクセスコードを変更</h3>
             <div class="code-grid">
               <label>管理者<input id="newAdminCode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
               <label>計測A<input id="newOpACode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
@@ -297,6 +303,7 @@
               <label>計測C<input id="newOpCCode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" placeholder="数字4桁" /></label>
             </div>
             <div class="action-row wrap"><button class="primary-btn" id="saveAccessCodesBtn">アクセスコードを更新</button><button class="secondary-btn" id="confirmCodesBtn" type="button">初期コード変更済みを確認</button></div>
+            <div class="action-row wrap"><button class="secondary-btn" type="button" data-print-operator-guide="all">計測係A〜Cの操作案内を発行（各A4・1枚）</button></div>
           </article>
 
           <article class="panel admin-tab-panel" data-admin-category="settings">
@@ -557,12 +564,13 @@
 
           <article class="panel wide admin-tab-panel" data-admin-category="manual">
             <div class="panel-heading"><h2>大会運営マニュアル発行</h2><span class="mini-badge">A4・PDF／印刷</span></div>
-            <p class="hint">現在の大会設定を反映したマニュアルを発行します。アクセスコード・参加者名簿などの個人情報は掲載しません。</p>
+            <p class="hint">現在の大会設定を反映したマニュアルを発行します。共通マニュアルと参加者向け案内にはアクセスコード・参加者名簿を掲載しません。計測係専用用紙には本人のコードのみ掲載します。</p>
             <div class="form-grid two">
               <section class="panel"><h3>簡易版（A4・1枚）</h3><p>当日の流れと、本部・チーム・計測係の基本操作を1枚にまとめています。</p><button class="primary-btn full" type="button" id="printQuickManualBtn">簡易版を発行</button></section>
               <section class="panel"><h3>詳細版（A4・6ページ）</h3><p>事前準備、チーム編成、出走登録、計測、結果・表彰、トラブル対応までを掲載します。</p><button class="secondary-btn full" type="button" id="printDetailedManualBtn">詳細版を発行</button></section>
             </div>
             <section class="panel" style="margin-top:12px"><h3>参加者・参加チーム向け 当日の流れ（A4・1枚）</h3><p>受付・くじ引きから走順登録、承認、競技、表彰までを矢印でつないだ配布用ガイドです。</p><button class="secondary-btn full" type="button" data-print-participant-flow>参加者向け大会フローを発行</button></section>
+            <section class="panel" style="margin-top:12px"><h3>計測係専用 操作・ログイン案内（A4・各1枚）</h3><p>担当者のアクセスコード、ログイン用QR、計測・取消・通信トラブル時の手順を掲載します。担当者本人にのみ配布してください。</p><div class="action-row wrap"><button class="secondary-btn" type="button" data-print-operator-guide="A">計測A用</button><button class="secondary-btn" type="button" data-print-operator-guide="B">計測B用</button><button class="secondary-btn" type="button" data-print-operator-guide="C">計測C用</button><button class="primary-btn" type="button" data-print-operator-guide="all">A〜C一括発行（3枚）</button></div></section>
             <p class="hint">発行後のプレビューで「印刷・PDF保存」を押し、印刷先を選択してください。スマートフォンではOS・ブラウザの印刷機能を使用します。</p>
           </article>
 
@@ -702,6 +710,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.10"></script>
+  <script type="module" src="app.js?v=1.1.11"></script>
 </body>
 </html>

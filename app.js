@@ -8,7 +8,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234' };
-const APP_VERSION='1.1.10';
+const APP_VERSION='1.1.11';
 const weakRolePin=code=>!/^\d{4}$/.test(code)||code==='1234'||/^(\d)\1{3}$/.test(code);
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
@@ -452,6 +452,7 @@ function renderSyncStatus(){
 // ---------- Screen navigation ----------
 const screens=[...document.querySelectorAll('.screen')];
 function go(name){
+  hideRoleCodes();
   const loginTab=name==='team-login'?'team':name==='timer-login'?'official':null;
   if(name==='team-login')name='timer-login';
   if(name==='team-setup')teamSetupRenderKey='';
@@ -482,7 +483,7 @@ document.getElementById('menuBtn').addEventListener('click',async()=>{await rele
 
 // ---------- Login ----------
 document.getElementById('adminLoginBtn').addEventListener('click',async()=>{
-  const code=document.getElementById('adminPin').value.trim();if(!/^\d{4}$/.test(code)){toast('管理者コードは半角数字4桁です');return;}const ok=supabaseMode?await supabaseRoleLogin('admin','admin',code):await verifyCode('admin',code);if(ok){if(!supabaseMode)currentSession={role:'admin'};go('admin');}else toast('アクセスコードが違うか、試行制限中です');
+  const code=document.getElementById('adminPin').value.trim();if(!/^\d{4}$/.test(code)){toast('管理者コードは半角数字4桁です');return;}const ok=supabaseMode?await supabaseRoleLogin('admin','admin',code):await verifyCode('admin',code);if(ok){document.getElementById('adminPin').value='';if(!supabaseMode)currentSession={role:'admin'};go('admin');}else toast('アクセスコードが違うか、試行制限中です');
 });
 let pendingQrTeamNo=new URLSearchParams(location.search).get('team')||'';
 let teamLoginListSignature='';
@@ -525,6 +526,7 @@ async function claimLock(kind,id){
 }
 function startHeartbeat(){clearInterval(heartbeatTimer);heartbeatTimer=setInterval(async()=>{if(!currentSession||!['operator','team'].includes(currentSession.role))return;const kind=currentSession.role==='operator'?'operators':'teams';if(supabaseMode&&supabaseReady)await sb.rpc('ekiden_claim_lock',{p_kind:kind,p_identifier:String(currentSession.id),p_device_id:DEVICE_ID});else queueWrite(`locks/${kind}/${currentSession.id}`,{deviceId:DEVICE_ID,lastSeen:syncedNow()});},HEARTBEAT_MS);}
 async function releaseCurrentLock(){
+  hideRoleCodes();
   clearInterval(heartbeatTimer);heartbeatTimer=null;
   if(currentSession&&['operator','team'].includes(currentSession.role)){const kind=currentSession.role==='operator'?'operators':'teams';if(supabaseMode&&supabaseReady)await sb.rpc('ekiden_release_lock',{p_kind:kind,p_identifier:String(currentSession.id),p_device_id:DEVICE_ID});else {const path=`locks/${kind}/${currentSession.id}`;const cur=kind==='operators'?state.locks.operators?.[currentSession.id]:state.locks.teams?.[currentSession.id];if(cur?.deviceId===DEVICE_ID)queueWrite(path,null,true);}}
   if(supabaseMode&&supabaseReady&&currentSession){await sb.rpc('ekiden_sign_out');privateTeamCodes={};}
@@ -1622,7 +1624,7 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
   const full=[
     {title:'事前準備・大会設定',sub:'01 / 本部・管理者',sections:[
       sec('大会を準備する',['トップの「管理者」から数字4桁の管理者コードでログイン。大会設定 → 年度別大会管理で現在大会を確認。新年度の場合のみ「新しい大会を作成」。旧大会は過去大会として保存され、参加者・チーム・計測記録は引き継がれない。','大会・申込設定で大会名、開催日、集合時刻、会場、事務局連絡先、区間数（1〜30）、区間距離を設定し「大会設定を保存」。駅伝申込機能・ファンラン機能は運営方法に合わせて設定する。']),
-      sec('アクセスコードを設定する',['大会設定 → アクセスコード設定で管理者・計測A/B/Cの初期コードを変更。管理者・計測A/B/Cは推測されにくい数字4桁。空欄のコードは変更されない。「アクセスコードを更新」後に別端末等で再ログインを確認し「初期コード変更済みを確認」。','管理者・計測係ごとに5回失敗すると、その役割のログインが最大5分制限される。連続して試さず、事務局でコードを確認する。4桁コードは配布資料に記載しない。']),
+      sec('アクセスコードを設定する',['大会設定 → アクセスコード設定で管理者・計測A/B/Cの初期コードを変更。管理者・計測A/B/Cは推測されにくい数字4桁。空欄のコードは変更されない。「アクセスコードを更新」後に別端末等で再ログインを確認し「初期コード変更済みを確認」。','管理者・計測係ごとに5回失敗すると、その役割のログインが最大5分制限される。連続して試さず、事務局でコードを確認する。共通マニュアルにはコードを記載しない。計測係にはマニュアルタブから本人用のコード付き操作案内を発行し、個別配布する。']),
       sec('表彰・証書・広報の事前設定',['結果・表彰 → 正式結果・表彰設定でチーム表彰順位と個人賞の種類を選び保存。表彰状・記録証テンプレート、発行者、印などを確認し、印刷テストを行う。Canva等で背景を作る場合は各証書の文字配置ガイドPNGをダウンロードし、完成時にガイドを削除して背景のみアップロードする。','必要に応じて「申込・参加者」の参加申込QR・ファンラン受付QRをPNG保存。「お知らせ」から案内を投稿し、重要連絡は上部に固定する。']),
       sec('本番前に確認する',['概要の本番前チェック、同期状態、未送信データ、端末の時刻補正を確認。別端末でチーム出走登録・本部承認・計測・証書発行をリハーサルする。データ管理でJSONバックアップを保存する。'])],note:'新大会作成・初期化・ダミーデータ投入は本番データに影響する操作。大会名と現在のデータを確認し、バックアップを取ってから行う。'},
     {title:'参加者受付・チーム編成',sub:'02 / 本部・受付係',sections:[
@@ -1669,6 +1671,61 @@ function openOperationsManual(detailed){
 }
 document.getElementById('printQuickManualBtn')?.addEventListener('click',()=>openOperationsManual(false));
 document.getElementById('printDetailedManualBtn')?.addEventListener('click',()=>openOperationsManual(true));
+
+// ---------- v1.1.11 admin-only PIN display and operator handouts ----------
+let roleCodeRevealTimer=null,roleCodeRevealRequest=0;
+const ROLE_CODE_LABELS={'admin':'管理者','operator:A':'計測A','operator:B':'計測B','operator:C':'計測C'};
+function hideRoleCodes(){
+  roleCodeRevealRequest++;clearTimeout(roleCodeRevealTimer);roleCodeRevealTimer=null;
+  const el=document.getElementById('currentRoleCodes');if(el)el.textContent='安全のため非表示にしています。';
+  document.getElementById('hideRoleCodesBtn')?.classList.add('hidden');
+  document.getElementById('revealRoleCodesBtn')?.removeAttribute('disabled');
+}
+async function readRoleCodes(role=null){
+  if(currentSession?.role!=='admin'||currentScreen!=='admin')throw new Error('管理者ログインが必要です');
+  if(!supabaseMode||!supabaseReady||!sb)throw new Error('Supabaseに接続してから操作してください');
+  const {data,error}=await sb.rpc('ekiden_read_access_codes',{p_role:role});
+  if(error||!data||typeof data!=='object')throw new Error('コードを取得できません。追加SQLの適用・通信状態・管理者ログインを確認してください');
+  return data;
+}
+async function revealRoleCodes(){
+  hideRoleCodes();const ticket=roleCodeRevealRequest,session=currentSession;
+  const el=document.getElementById('currentRoleCodes'),btn=document.getElementById('revealRoleCodesBtn');btn.disabled=true;el.textContent='確認中…';
+  try{
+    const codes=await readRoleCodes();
+    if(ticket!==roleCodeRevealRequest||currentScreen!=='admin'||currentSession!==session)return;
+    el.innerHTML=Object.entries(ROLE_CODE_LABELS).map(([key,label])=>{const pin=codes[key],valid=typeof pin==='string'&&!weakRolePin(pin);return `<div><small>${esc(label)}</small><strong class="${valid?'':'unavailable'}">${valid?esc(pin):'未登録・再設定が必要'}</strong></div>`;}).join('');
+    document.getElementById('hideRoleCodesBtn').classList.remove('hidden');roleCodeRevealTimer=setTimeout(hideRoleCodes,60000);
+  }catch(e){if(ticket===roleCodeRevealRequest)el.textContent=e.message||'取得できませんでした';}
+  finally{if(ticket===roleCodeRevealRequest)btn.disabled=false;}
+}
+document.getElementById('revealRoleCodesBtn')?.addEventListener('click',revealRoleCodes);
+document.getElementById('hideRoleCodesBtn')?.addEventListener('click',hideRoleCodes);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hideRoleCodes();});
+function operatorGuideDocument(operators,codes,cfg,legs,version,url,qr){
+  const event=esc(cfg.eventName||'駅伝大会');
+  const steps=[['ログイン・準備','QRを読み取るか下記URLを開く。「計測係」→「運営計測係」を選び、担当の記号と4桁コードを入力。「運営計測画面へ」を押す。'],['スタート前','担当・チーム番号・色・走順を確認。端末の充電と通信状態を確認し、画面を開いたまま本部の一斉スタートを待つ。'],['通過を計測する','選手が計測地点を通過した瞬間に、該当するチームのボタンを1回押す。チーム番号を声に出して確認し、他チームと取り違えない。'],['誤操作・記録確認','「最近の計測」で確認。直前の誤操作なら「直前の記録を取消」。それ以前の間違いや記録漏れは時刻・チーム番号を控え、本部へ報告する。'],['競技終了','最終走者の通過まで計測。通信と記録の送信状況を本部に確認してもらい、本部の指示後にログアウトする。']];
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>計測係専用操作案内</title><style>
+  @page{size:A4 portrait;margin:11mm 12mm}*{box-sizing:border-box}body{margin:0;background:#e9eef3;color:#173249;font:11pt/1.45 "Noto Sans CJK JP","Yu Gothic",Meiryo,sans-serif;overflow-wrap:anywhere}.toolbar{position:sticky;top:0;background:#173249;color:white;text-align:center;padding:12px;z-index:2}.toolbar button{font:inherit;font-weight:bold;padding:7px 16px;border:0;border-radius:6px;cursor:pointer}.sheet{width:210mm;min-height:297mm;margin:12px auto;padding:11mm 12mm;background:white;box-shadow:0 2px 10px #0002}.eyebrow{font-size:9pt;color:#35677b;font-weight:bold;letter-spacing:.09em}h1{font-size:17pt;margin:1mm 0}h2{font-size:20pt;margin:1mm 0 2mm;line-height:1.2}.meta{font-size:9pt;border-bottom:2px solid #246c78;padding-bottom:3mm}.login{display:grid;grid-template-columns:1fr 1fr;gap:5mm;margin:4mm 0;align-items:center}.qr{text-align:center;font-size:9pt}.qr img{width:36mm;height:36mm;display:block;margin:0 auto 1mm}.pin{border:2px solid #246c78;border-radius:3mm;background:#f1f8f8;text-align:center;padding:3mm}.pin b{display:block;font-size:28pt;letter-spacing:.12em;line-height:1.35}.pin strong{display:block;font-size:15pt}.url{font-size:8pt;color:#395b6b;margin:1mm 0 3mm;overflow-wrap:anywhere}.step{display:grid;grid-template-columns:8mm 1fr;gap:2mm;margin:2mm 0;break-inside:avoid}.num{background:#246c78;color:white;border-radius:2mm;text-align:center;align-self:start;font-weight:bold;padding:1mm 0}.step h3{font-size:11pt;margin:0 0 .4mm}.step p{margin:0;font-size:10pt}.note{font-size:9.5pt;border-left:3px solid #b46a24;background:#fff6e9;padding:2mm 3mm;margin:3mm 0;break-inside:avoid}.footer{border-top:1px solid #b7c6d1;font-size:8pt;padding-top:2mm;display:flex;justify-content:space-between;gap:4mm}.private{font-size:9pt;font-weight:bold;color:#994820}@media screen and (max-width:800px){.sheet{width:100%;min-height:0;padding:16px;margin:8px 0}}@media print{body{background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{display:none}.sheet{width:auto;min-height:0;margin:0;padding:0;box-shadow:none;break-after:page}.sheet:last-child{break-after:auto}}
+  </style></head><body><div class="toolbar"><button id="operatorGuidePrint">印刷・PDF保存</button>　担当者本人にのみ配布</div>${operators.map(op=>`<article class="sheet"><header><div class="eyebrow">EKIDEN / 計測係専用・取扱注意</div><h1>${event}</h1><h2>計測係 ${esc(op)} 操作・ログイン案内</h2><div class="meta">開催日：${esc(cfg.eventDate||'未設定')}　集合：${esc(cfg.assemblyTime||'未設定')}　会場：${esc(cfg.venue||'未設定')}　全${esc(legs)}区間</div></header><div class="login"><div class="qr">${qr?`<img src="${esc(qr)}" alt="計測係ログインQR">`:'QRを生成できませんでした。下記URLを開いてください。'}ログイン用QR（コードは含みません）</div><div class="pin"><strong>担当：${esc(op)}</strong>アクセスコード<b>${esc(codes['operator:'+op])}</b><span class="private">本人以外に共有しない</span></div></div><div class="url">アプリ：${esc(url)}</div>${steps.map(([title,body],i)=>`<section class="step"><span class="num">${i+1}</span><div><h3>${esc(title)}</h3><p>${esc(body)}</p></div></section>`).join('')}<aside class="note"><b>通信トラブル：</b>アプリを閉じたりデータを消したりせず、紙に通過時刻・チーム番号を控えて本部へ連絡。再接続後の送信を確認。ログインに失敗したら繰り返し試さず本部に確認。</aside><aside class="note"><b>計測の考え方：</b>A・B・Cは全チームをそれぞれ独立して計測。3名の記録は中央値、2名は平均、1名はその値を使用。本部が記録を確認します。</aside><footer class="footer"><span>事務局：${esc(cfg.contact||'大会事務局')}</span><span>v${esc(version)} ｜ 計測${esc(op)}専用</span></footer></article>`).join('')}</body></html>`;
+}
+async function openOperatorGuide(which){
+  if(currentSession?.role!=='admin'||currentScreen!=='admin'){toast('管理者ログインが必要です');return;}
+  const operators=which==='all'?['A','B','C']:[which];if(operators.some(op=>!['A','B','C'].includes(op)))return;
+  if(!confirm('本人用アクセスコードを記載した用紙を発行します。担当者以外に配布しないでください。'))return;
+  const session=currentSession,w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}
+  w.document.body.textContent='アクセスコードを確認中…';
+  try{
+    const codes=await readRoleCodes(which==='all'?null:'operator:'+which);
+    if(currentSession!==session||currentScreen!=='admin'||w.closed){w.close();return;}
+    const missing=operators.filter(op=>typeof codes['operator:'+op]!=='string'||weakRolePin(codes['operator:'+op]));
+    if(missing.length)throw new Error('計測'+missing.join('・')+'のコードを大会設定から再入力・更新してから発行してください');
+    const u=new URL('./',location.href);u.searchParams.set('screen','timer-login');const url=u.href,qr=makeQrDataUrl(url,240);
+    w.document.open();w.document.write(operatorGuideDocument(operators,codes,state.settings||{},getLegCount(),APP_VERSION,url,qr));w.document.close();
+    w.document.getElementById('operatorGuidePrint').addEventListener('click',()=>w.print());try{w.opener=null;}catch(e){}
+  }catch(e){w.close();toast(e.message||'発行できませんでした');}
+}
+document.querySelectorAll('[data-print-operator-guide]').forEach(b=>b.addEventListener('click',()=>openOperatorGuide(b.dataset.printOperatorGuide)));
 
 // ---------- v1.0 production readiness / backup ----------
 function productionReadiness(){
@@ -1739,6 +1796,7 @@ document.getElementById('finishRaceBtn').addEventListener('click',()=>{if(!confi
 document.getElementById('saveNoticeBtn').addEventListener('click',()=>{const notice=createNoticeFromForm(); if(!notice)return; queueWrite(`notices/${notice.id}`,notice); queueWrite('meta/notice',notice.body); toast('掲示板に投稿しました'); clearNoticeForm();});
 document.getElementById('clearNoticeFormBtn').addEventListener('click',()=>clearNoticeForm());
 document.getElementById('saveAccessCodesBtn').addEventListener('click',async()=>{
+  if(currentSession?.role!=='admin'||currentScreen!=='admin')return;hideRoleCodes();
   const a=document.getElementById('newAdminCode').value.trim(),A=document.getElementById('newOpACode').value.trim(),B=document.getElementById('newOpBCode').value.trim(),C=document.getElementById('newOpCCode').value.trim();
   if(a&&!/^\d{4}$/.test(a)){toast('管理者コードは半角数字4桁にしてください');return;}
   if([a,A,B,C].some(code=>code&&weakRolePin(code))){toast('各コードは半角数字4桁（初期コード・同一数字4桁を除く）にしてください');return;}
@@ -1891,6 +1949,6 @@ const initialParams=new URLSearchParams(location.search),initialScreen=initialPa
 // ---------- 管理画面カテゴリタブ (v1.0.7) ----------
 const ADMIN_TAB_KEY='ekiden_admin_category_v1';
 const ADMIN_TAB_CAPTIONS={overview:'大会状況・同期状態・本番前チェック',settings:'年度切替・アクセスコード・大会設定',entries:'申込受付・ファンラン・従来方式のチーム登録・QR',dayprep:'事前参加者名簿・当日チーム編成・各チーム出走登録・本部承認',results:'正式結果・表彰設定・表彰状・記録証・ファンランメダル',timing:'計測コード・正式通過・生計測ログ・参考計測',notices:'参加者向けのお知らせを作成・管理',data:'バックアップ・CSV出力・テスト・初期化',manual:'簡易版・詳細版の大会運営マニュアルを発行'};
-function setAdminCategoryTab(tab,save=true){const valid=ADMIN_TAB_CAPTIONS[tab]?tab:'overview';document.querySelectorAll('.admin-category-tab').forEach(btn=>{const active=btn.dataset.adminTab===valid;btn.classList.toggle('active',active);btn.setAttribute('aria-selected',active?'true':'false');});document.querySelectorAll('.admin-tab-panel').forEach(panel=>panel.classList.toggle('admin-tab-visible',panel.dataset.adminCategory===valid));const caption=document.getElementById('adminTabCaption');if(caption)caption.textContent=ADMIN_TAB_CAPTIONS[valid];if(save){try{localStorage.setItem(ADMIN_TAB_KEY,valid);}catch(e){}}}
+function setAdminCategoryTab(tab,save=true){if(tab!=='settings')hideRoleCodes();const valid=ADMIN_TAB_CAPTIONS[tab]?tab:'overview';document.querySelectorAll('.admin-category-tab').forEach(btn=>{const active=btn.dataset.adminTab===valid;btn.classList.toggle('active',active);btn.setAttribute('aria-selected',active?'true':'false');});document.querySelectorAll('.admin-tab-panel').forEach(panel=>panel.classList.toggle('admin-tab-visible',panel.dataset.adminCategory===valid));const caption=document.getElementById('adminTabCaption');if(caption)caption.textContent=ADMIN_TAB_CAPTIONS[valid];if(save){try{localStorage.setItem(ADMIN_TAB_KEY,valid);}catch(e){}}}
 function initAdminCategoryTabs(){const tabs=document.getElementById('adminCategoryTabs');if(!tabs)return;tabs.querySelectorAll('.admin-category-tab').forEach(btn=>btn.addEventListener('click',()=>setAdminCategoryTab(btn.dataset.adminTab)));let saved='overview';try{saved=localStorage.getItem(ADMIN_TAB_KEY)||'overview';}catch(e){}setAdminCategoryTab(saved,false);}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initAdminCategoryTabs);else initAdminCategoryTabs();
