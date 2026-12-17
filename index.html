@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.11" />
+  <link rel="stylesheet" href="styles.css?v=1.1.12" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -87,7 +87,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.11 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.12 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -353,6 +353,7 @@
             <p class="hint">男女別・年代別・年代×男女別は、性別と年齢区分の両方が設定された走者が対象です。大会個人最速・チーム表彰は未設定でも対象です。</p>
             <div class="action-row wrap award-actions">
               <button class="primary-btn" id="saveAwardSettingsBtn">表彰設定を保存</button>
+              <button class="secondary-btn" id="exportRecordExcelResultsBtn" type="button">計測記録Excel出力</button>
               <button class="secondary-btn" id="toggleFormalResultsBtn">正式結果を公開</button>
               <button class="secondary-btn" id="toggleIndividualAwardsBtn">個人賞を公開</button>
               <button class="secondary-btn" id="generateDemoResultsBtn">ダミー正式結果を生成</button>
@@ -532,8 +533,8 @@
           </article>
 
           <article class="panel wide admin-tab-panel" data-admin-category="timing">
-            <div class="panel-heading"><h2>正式通過記録</h2><button class="text-btn" id="exportResultsBtn">結果CSV出力</button></div>
-            <p class="hint">3名計測＝中央値、2名計測＝平均、1名計測＝その値。計測人数と最大差も残します。</p>
+            <div class="panel-heading"><h2>正式通過記録</h2><div class="action-row wrap"><button class="primary-btn" id="exportRecordExcelBtn" type="button">計測記録Excel出力</button><button class="text-btn" id="exportResultsBtn">結果CSV出力</button></div></div>
+            <p class="hint">3名計測＝中央値、2名計測＝平均、1名計測＝その値。計測人数と最大差も残します。Excelは端末が取得済みの記録を保存します。通信復旧・全端末の同期後に最終版を再出力してください。</p>
             <div id="adminPassLog" class="table-wrap"></div>
           </article>
 
@@ -551,8 +552,9 @@
 
           <article class="panel wide backup-panel admin-tab-panel" data-admin-category="data">
             <div class="panel-heading"><h2>バックアップ・データ出力</h2><span class="mini-badge">v1.1.1</span></div>
-            <p class="hint">JSONバックアップには申込者の個人情報とチーム用アクセスコードが含まれます。学校・大会事務局の安全な場所に保管してください。管理者・計測係のアクセスコードはバックアップに含めません。</p>
+            <p class="hint">JSONバックアップには申込者の個人情報とチーム用アクセスコードが含まれます。学校・大会事務局の安全な場所に保管してください。管理者・計測係のアクセスコードはバックアップに含めません。計測記録Excelにはアクセスコードや連絡先は含みませんが、氏名が含まれます。Excelは印刷・閲覧用、JSONは復元用です。</p>
             <div class="backup-actions">
+              <button class="primary-btn" id="exportRecordExcelDataBtn" type="button">計測記録Excel出力（印刷・保管）</button>
               <button class="primary-btn" id="exportBackupBtn" type="button">現在大会をJSONバックアップ</button>
               <label class="file-btn restore-btn">JSONから復元<input type="file" id="restoreBackupInput" accept="application/json,.json" hidden /></label>
               <button class="secondary-btn" id="exportTeamsCsvBtn" type="button">チーム・走者CSV</button>
@@ -710,6 +712,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.11"></script>
+  <script type="module" src="app.js?v=1.1.12"></script>
 </body>
 </html>

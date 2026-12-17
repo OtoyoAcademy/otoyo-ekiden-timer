@@ -8,7 +8,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234' };
-const APP_VERSION='1.1.11';
+const APP_VERSION='1.1.12';
 const weakRolePin=code=>!/^\d{4}$/.test(code)||code==='1234'||/^(\d)\1{3}$/.test(code);
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
@@ -1620,7 +1620,7 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
       '計測係は A・B・C の担当でログイン。通過の瞬間に該当チームのボタンを1回押す。誤操作は「直前の記録を取消」。']),
     sec('04  本部｜競技終了・結果・表彰',[
       '「競技終了」後、計測管理で欠落・誤記録を確認し修正。結果・表彰で正式結果・個人賞を公開し、証書をPDF・印刷。',
-      'データ管理で現在大会のJSONバックアップを保存。参加者は「参加者・閲覧者」で速報・正式結果を確認。'])],note:'性別・年齢区分は任意。両方設定された選手のみカテゴリー別表彰の対象。大会個人最速・チーム表彰・計測は未設定でも対象。通信が切れたら未送信データが0件になるまで確認する。'}];
+      'データ管理で計測記録Excelを保存・印刷し、JSONバックアップも保存。参加者は「参加者・閲覧者」で速報・正式結果を確認。'])],note:'性別・年齢区分は任意。両方設定された選手のみカテゴリー別表彰の対象。大会個人最速・チーム表彰・計測は未設定でも対象。通信が切れたら未送信データが0件になるまで確認する。'}];
   const full=[
     {title:'事前準備・大会設定',sub:'01 / 本部・管理者',sections:[
       sec('大会を準備する',['トップの「管理者」から数字4桁の管理者コードでログイン。大会設定 → 年度別大会管理で現在大会を確認。新年度の場合のみ「新しい大会を作成」。旧大会は過去大会として保存され、参加者・チーム・計測記録は引き継がれない。','大会・申込設定で大会名、開催日、集合時刻、会場、事務局連絡先、区間数（1〜30）、区間距離を設定し「大会設定を保存」。駅伝申込機能・ファンラン機能は運営方法に合わせて設定する。']),
@@ -1645,7 +1645,7 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
       sec('計測記録を確認する',['管理者 → 計測管理 → 正式通過記録でチーム、区間、走者、時刻、根拠、計測人数・差を照合。必要な場合のみ「時刻修正」（HH:MM:SS.cc）。','誤ったチームを押した記録は「運営側 生計測ログ」で正しいチームに変更または削除。欠落時は「チーム参考計測」で照合し、必要な記録だけ「正式記録に採用」。採用取消も可能。']),
       sec('表彰候補を確認する',['結果・表彰でチーム順位・個人表彰候補を確認。表彰設定の上位何位、個人賞の種類が正しいか確認する。','同一選手が複数区間を走った場合、個人賞はその選手の最速ラップ1本。全個人表彰を通じて1人1回のみ受賞し、重複時は次の別選手が繰り上がる。同タイムは同順位・同時受賞。','男女別・年代別・年代×男女別は、性別と年齢区分の両方が有効な選手のみ対象。大会個人最速・チーム表彰は未設定でも対象。']),
       sec('正式結果と証書を発行する',['記録確認を終えて「正式結果を公開」「個人賞を公開」を必要に応じて操作。参加者・閲覧者画面から公開状態を確認する。','表彰状・記録証テンプレートの発行者等を確認。「表彰状を一括PDF・印刷」「チーム記録賞を一括PDF・印刷」「個人記録証を一括PDF・印刷」で発行する。印刷画面からPDF保存も可能。']),
-      sec('大会データを保存する',['データ管理 → 現在大会をJSONバックアップ。必要な計測結果CSV、チーム・走者CSV、申込一覧CSV等も保存し、アクセス権を限定して保管する。'])],note:'速報と正式結果を区別する。公開前に誤記録・欠落・表彰候補を確認し、個人情報を含むファイルの共有先に注意する。'},
+      sec('大会データを保存する',['データ管理 → 現在大会をJSONバックアップ。計測記録Excelを保存・印刷する（区間別・総合・個人最速・生計測・参考計測）。未送信0件と同期状態を確認し、最終版を保管する。'])],note:'速報と正式結果を区別する。公開前に誤記録・欠落・表彰候補を確認し、個人情報を含むファイルの共有先に注意する。'},
     {title:'補助機能・トラブル対応',sub:'06 / 本部・全係',sections:[
       sec('お知らせ・参加者閲覧・ファンラン',['お知らせタブで見出し、対象、表示種別、本文を設定し「掲示板に投稿」。参加者・閲覧者はお知らせ、チーム・記録（速報）、公開後の正式結果を閲覧できる。','従来方式の駅伝申込を使用する場合は申込・参加者の申込一覧から内容確認・承認・差戻し。外部申込を手動登録することもできる。当日くじ引き方式と重複登録しない。','ファンラン機能使用時は受付QRまたは本部の「当日受付を追加」。参加済みにすると参加証・メダルの一括出力対象になる。結果・表彰でメダルを印刷する。ファンランの年齢区分は駅伝と異なる。']),
       sec('トラブル時の確認',['ログイン不可：役割、番号、コード、通信状態を確認。管理者の連続誤入力時は制限解除を待つ。初期コードを使い続けない。','チームが表示されない：所属振分と本部承認、同期状態を確認。計測ボタンが押せない：一斉スタートと競技状態を確認。','同期不良：通信回復後に未送信が0件になるか確認し、本部へ報告。別端末の操作と記録の重複に注意。','印刷不可：ポップアップの許可、OSの印刷機能、A4縦、倍率100%（必要なら用紙に合わせる）、ヘッダー・フッターOFFを確認。PDF保存できない端末ではPCから発行する。']),
@@ -1928,6 +1928,87 @@ document.getElementById('resetBtn').addEventListener('click',async()=>{
   const f=freshState(),keep={eventId:currentEventId(),eventYear:currentEventYear(),eventCreatedAt:state.meta?.eventCreatedAt||syncedNow()};
   queueWrite('meta',{...f.meta,...keep,version:100});queueWrite('settings',f.settings);queueWrite('applications',{});queueWrite('participants',{});queueWrite('funRunEntries',{});queueWrite('teams',{});queueWrite('officialMeasurements',{});queueWrite('teamMeasurements',{});queueWrite('adoptions',{});queueWrite('overrides',{});queueWrite('locks',f.locks);queueWrite('notices',{});queueWrite('awards',f.awards);toast('現在大会を初期化しました');
 });
+// ---------- v1.1.12: offline-capable Excel record snapshot ----------
+// All values are snapshots, not live formulas. No credentials or device IDs are exported.
+function recordExcelStamp(ts){
+  if(ts==null||!Number.isFinite(Number(ts))||Number(ts)<=0)return '';
+  return new Date(Number(ts)+9*3600000).toISOString().replace('T',' ').replace('Z','');
+}
+function recordExcelDuration(ms){
+  if(ms==null||!Number.isFinite(Number(ms)))return null;
+  if(Number(ms)<0)return `要確認：${Number(ms)} ms`;
+  return {duration:Number(ms)/86400000};
+}
+function buildRecordExcelSnapshot(exportedAt=Date.now()){
+  const teams=teamList(),legs=getLegCount(),start=state.meta?.startAt,finish=state.meta?.finishAt;
+  const passes=computedPasses(),ranking=formalTeamResults(),rankByNo=new Map(ranking.map(r=>[String(r.team.teamNo),r]));
+  const passMap=new Map(passes.map(p=>[`${p.teamNo}:${p.leg}`,p]));
+  const allOfficial=Object.entries(state.officialMeasurements||{}).filter(([,m])=>m&&typeof m==='object').map(([id,m])=>({...m,id:m.id||id})).sort((a,b)=>Number(a.at)-Number(b.at));
+  const allReference=Object.entries(state.teamMeasurements||{}).flatMap(([no,bucket])=>Object.entries(bucket||{}).filter(([,m])=>m&&typeof m==='object').map(([id,m])=>({...m,teamNo:m.teamNo??no,id:m.id||id}))).sort((a,b)=>Number(a.at)-Number(b.at));
+  const refState=new Map();teams.forEach(t=>teamGroups(t.teamNo).forEach(g=>g.rawIds.forEach(id=>refState.set(id,state.adoptions?.[g.eventId]?.active?'正式採用':isTeamGroupMatched(g)?'運営記録あり':'未照合'))));
+  const sync=supabaseMode?(supabaseConnected?'ONLINE（リアルタイム接続）':'OFFLINE（端末内の記録）'):'LOCAL（端末内の記録）';
+  const publish=state.awards?.formalResultsPublished?'公開済':'未公開';
+  const summary=`${currentEventYear()}年度｜${state.settings?.eventName||'駅伝大会'}｜開催日：${state.settings?.eventDate||'未設定'}`;
+  const stamp=`出力：${recordExcelStamp(exportedAt)} JST｜${statusLabel()}・正式結果 ${publish}`;
+  const syncNote=`${sync}｜この端末の未送信 ${pendingQueue.length}件｜端末内の取得済み記録の控え`;
+  const sheets=[];
+  const add=(name,headers,widths,rows)=>sheets.push({name,headers,widths,rows,summary,stamp,syncNote});
+  const elapsed=at=>start&&at!=null?recordExcelDuration(Number(at)-Number(start)):null;
+  const rankOrder=[...ranking.map(r=>r.team),...teams.filter(t=>!rankByNo.has(String(t.teamNo)))];
+  add('チーム総合記録',['順位','チーム番号','チーム名','完了区間','全区間','状況','累積／総合タイム','最終通過時刻 JST'],[8,12,28,12,10,17,22,29],rankOrder.map(t=>{
+    const no=String(t.teamNo),last=passes.filter(p=>p.teamNo===no).at(-1),n=passes.filter(p=>p.teamNo===no).length;
+    return [rankByNo.get(no)?.rank??null,no,t.teamName||'',n,legs,n>=legs?'全区間記録あり':n?'途中記録':'未計測',elapsed(last?.officialAt),recordExcelStamp(last?.officialAt)];
+  }));
+  add('区間別記録',['チーム番号','チーム名','区間','走者','距離 km','区間タイム','累積タイム','正式通過時刻 JST','根拠・状態','計測人数','最大差 ms'],[11,22,8,20,10,18,18,28,25,11,12],teams.flatMap(t=>Array.from({length:legs},(_,i)=>{
+    const no=String(t.teamNo),leg=i+1,p=passMap.get(`${no}:${leg}`),r=runnerFor(no,leg)||{};
+    const source=p?(p.source==='team-adopted'?'参考採用':'運営計測')+(p.override?'・時刻修正':'')+(p.review?'・要確認':''):'未計測';
+    return [no,t.teamName||'',leg,r.name||'',getLegDistance(leg),p?recordExcelDuration(lapTime(p)):null,elapsed(p?.officialAt),recordExcelStamp(p?.officialAt),source,p?(p.source==='team-adopted'?null:p.count):null,p&&p.source==='official'?p.spread:null];
+  })));
+  add('個人最速記録',['選手氏名','チーム番号','チーム名','性別','年齢区分','区間','距離 km','最速区間タイム'],[23,12,25,10,24,9,11,23],personalBestRecords().map(r=>[r.name,r.teamNo,r.teamName,r.sex,r.ageGroup,r.leg,getLegDistance(r.leg),recordExcelDuration(r.lap)]));
+  add('運営側生計測',['計測時刻 JST','担当','チーム番号','チーム名（記録時）','区間（記録時）','走者（記録時）','状態','計測ID','端末時刻 JST'],[28,9,12,24,14,20,12,34,28],allOfficial.map(m=>[recordExcelStamp(m.at),m.operator||'',String(m.teamNo??''),m.teamName||'',m.leg??null,m.runnerName||'',m.status==='deleted'?'削除扱い':'有効',m.id,recordExcelStamp(m.localAt)]));
+  add('チーム参考計測',['計測時刻 JST','チーム番号','チーム名（記録時）','照合・採用状態','計測ID','端末時刻 JST'],[28,12,27,23,36,28],allReference.map(m=>[recordExcelStamp(m.at),String(m.teamNo??''),m.teamName||'',m.status==='deleted'?'削除扱い':refState.get(m.id)||'未照合',m.id,recordExcelStamp(m.localAt)]));
+  const corrections=[...Object.entries(state.overrides||{}).filter(([,v])=>v).map(([id,v])=>['正式時刻修正',id,recordExcelStamp(v.officialAt),recordExcelStamp(v.updatedAt),'現在の修正値']),...Object.entries(state.adoptions||{}).filter(([,v])=>v).map(([id,v])=>['参考記録採用',id,'',recordExcelStamp(v.adoptedAt),v.active?'採用中':'無効'])];
+  add('修正・採用情報',['種類','通過イベントID','修正後時刻 JST','更新・採用時刻 JST','状態'],[22,43,29,29,21],corrections);
+  add('保存情報',['項目','内容'],[30,104],[['大会名',state.settings?.eventName||''],['年度',currentEventYear()],['開催日',state.settings?.eventDate||''],['出力日時 JST',recordExcelStamp(exportedAt)],['アプリバージョン',APP_VERSION],['競技状態',statusLabel()],['正式結果の公開状態',publish],['開始時刻 JST',recordExcelStamp(start)],['終了時刻 JST',recordExcelStamp(finish)],['通信状態',sync],['この端末の未送信件数',pendingQueue.length],['チーム数',teams.length],['区間数',legs],['正式通過記録数',passes.length],['運営側生計測件数',allOfficial.length],['チーム参考計測件数',allReference.length],['注意','端末が取得済みのデータの控えです。未同期の他端末の記録や既に削除された記録は含まれません。'],['注意','正式結果公開前・競技中の出力は暫定記録です。全端末同期後に再出力してください。'],['注意','未計測のタイムは空欄。タイムはミリ秒精度のExcel時間値。負値は要確認として表示。'],['保管','氏名を含むため事務局で保管。アクセスコード・連絡先は含みません。復元用には別途JSONを保存してください。']]);
+  return sheets;
+}
+// Minimal OOXML writer with uncompressed ZIP, independent of CDNs; browser-only and read-only.
+function recordExcelXml(v){return String(v??'').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');}
+function recordExcelColumn(i){let s='';for(i++;i>0;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;}
+function recordExcelSheetXml(s){
+  const end=recordExcelColumn(s.headers.length-1),last=Math.max(5,s.rows.length+5);
+  const cell=(v,col,row,style)=>{const ref=`${recordExcelColumn(col)}${row}`;if(v&&typeof v==='object'&&Number.isFinite(v.duration))return `<c r="${ref}" s="5"><v>${v.duration}</v></c>`;if(typeof v==='number'&&Number.isFinite(v))return `<c r="${ref}" s="${style}"><v>${v}</v></c>`;if(v==null||v==='')return `<c r="${ref}" s="${style}"/>`;return `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${recordExcelXml(v)}</t></is></c>`;};
+  const row=(values,r,style,height)=>`<row r="${r}" ht="${height}" customHeight="1">${values.map((v,i)=>cell(v,i,r,style)).join('')}</row>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${end}${last}"/><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="5" topLeftCell="A6" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A6" sqref="A6"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>${s.widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${row([s.name],1,1,28)}${row([s.summary],2,2,24)}${row([s.stamp],3,2,24)}${row([s.syncNote],4,2,24)}${row(s.headers,5,3,30)}${s.rows.map((v,i)=>row(v,i+6,4,s.name==='保存情報'?32:26)).join('')}</sheetData>${s.rows.length&&s.name!=='保存情報'?`<autoFilter ref="A5:${end}${last}"/>`:''}<mergeCells count="4">${[1,2,3,4].map(r=>`<mergeCell ref="A${r}:${end}${r}"/>`).join('')}</mergeCells><printOptions horizontalCentered="1"/><pageMargins left="0.28" right="0.28" top="0.35" bottom="0.35" header="0.15" footer="0.15"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;L事務局保管用&amp;R&amp;P / &amp;N</oddFooter></headerFooter></worksheet>`;
+}
+function recordExcelZip(files){
+  const enc=new TextEncoder(),chunks=[],central=[];let offset=0,centralSize=0;
+  const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=(n&1)?0xEDB88320^(n>>>1):n>>>1;return n>>>0;});
+  const crc=bytes=>{let c=0xffffffff;for(const b of bytes)c=crcTable[(c^b)&255]^(c>>>8);return (c^0xffffffff)>>>0;};
+  const header=n=>{const a=new Uint8Array(n),v=new DataView(a.buffer);return {a,u16:(i,x)=>v.setUint16(i,x,true),u32:(i,x)=>v.setUint32(i,x,true)};};
+  for(const [name,xml] of files){const path=enc.encode(name),data=enc.encode(xml),sum=crc(data),h=header(30),c=header(46);h.u32(0,0x04034b50);h.u16(4,20);h.u16(6,0x800);h.u16(12,33);h.u32(14,sum);h.u32(18,data.length);h.u32(22,data.length);h.u16(26,path.length);chunks.push(h.a,path,data);c.u32(0,0x02014b50);c.u16(4,20);c.u16(6,20);c.u16(8,0x800);c.u16(14,33);c.u32(16,sum);c.u32(20,data.length);c.u32(24,data.length);c.u16(28,path.length);c.u32(42,offset);central.push(c.a,path);centralSize+=c.a.length+path.length;offset+=h.a.length+path.length+data.length;}
+  const e=header(22);e.u32(0,0x06054b50);e.u16(8,files.length);e.u16(10,files.length);e.u32(12,centralSize);e.u32(16,offset);const out=new Uint8Array(offset+centralSize+22);let pos=0;for(const a of [...chunks,...central,e.a]){out.set(a,pos);pos+=a.length;}return out;
+}
+function buildRecordExcelWorkbook(sheets){
+  const root='http://schemas.openxmlformats.org',ns=`${root}/spreadsheetml/2006/main`,rel=`${root}/officeDocument/2006/relationships`,pkg=`${root}/package/2006/relationships`,pre='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const types=`${pre}<Types xmlns="${root}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`;
+  const workbook=`${pre}<workbook xmlns="${ns}" xmlns:r="${rel}"><bookViews><workbookView/></bookViews><sheets>${sheets.map((s,i)=>`<sheet name="${recordExcelXml(s.name)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets><definedNames>${sheets.map((s,i)=>`<definedName name="_xlnm.Print_Titles" localSheetId="${i}">'${recordExcelXml(s.name)}'!$1:$5</definedName>`).join('')}</definedNames></workbook>`;
+  const styles=`${pre}<styleSheet xmlns="${ns}"><numFmts count="1"><numFmt numFmtId="164" formatCode="[h]:mm:ss.000"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Meiryo"/></font><font><b/><sz val="18"/><color rgb="FFFFFFFF"/><name val="Meiryo"/></font><font><sz val="10"/><color rgb="FF334155"/><name val="Meiryo"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Meiryo"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF173B5B"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF276785"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD4DDE5"/></left><right style="thin"><color rgb="FFD4DDE5"/></right><top style="thin"><color rgb="FFD4DDE5"/></top><bottom style="thin"><color rgb="FFD4DDE5"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const files=[['[Content_Types].xml',types],['_rels/.rels',`${pre}<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],['xl/workbook.xml',workbook],['xl/_rels/workbook.xml.rels',`${pre}<Relationships xmlns="${pkg}">${sheets.map((_,i)=>`<Relationship Id="rId${i+1}" Type="${rel}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="${rel}/styles" Target="styles.xml"/></Relationships>`],['xl/styles.xml',styles],...sheets.map((s,i)=>[`xl/worksheets/sheet${i+1}.xml`,recordExcelSheetXml(s)])];
+  return recordExcelZip(files);
+}
+function exportRecordExcel(){
+  if(currentSession?.role!=='admin'){toast('管理者としてログインしてください');return;}
+  try{
+    const now=Date.now();const sheets=buildRecordExcelSnapshot(now),bytes=buildRecordExcelWorkbook(sheets);
+    const name=String(state.settings?.eventName||'駅伝大会').replace(/[\\/:*?"<>|\x00-\x1F]/g,'_').slice(0,60);
+    const stamp=recordExcelStamp(now).slice(0,19).replace(/[-:]/g,'').replace(' ','_');
+    downloadParticipantWorkbook(bytes,`${name}_計測記録_${stamp}.xlsx`);
+    toast((supabaseMode&&!supabaseConnected)||pendingQueue.length?'端末内の記録を出力しました。同期後に再出力してください':'計測記録Excelを出力しました');
+  }catch(e){console.error('record Excel export failed',e);toast('計測記録Excelの出力に失敗しました');}
+}
+['exportRecordExcelBtn','exportRecordExcelResultsBtn','exportRecordExcelDataBtn'].forEach(id=>document.getElementById(id)?.addEventListener('click',exportRecordExcel));
+
 document.getElementById('exportResultsBtn').addEventListener('click',()=>{
   const out=[['team_no','team_name','leg','distance_km','runner_name','sex','age_group','lap_time','total_time','source']];computedPasses().sort((a,b)=>naturalCompare(a.teamNo,b.teamNo)||a.leg-b.leg).forEach(p=>{const r=runnerFor(p.teamNo,p.leg)||{};out.push([p.teamNo,p.teamName,p.leg,getLegDistance(p.leg)??'',r.name||'',normalizeSex(r.sex),normalizeAgeGroup(r.ageGroup,r.age),fmtClock(lapTime(p)),fmtClock(p.officialAt-state.meta.startAt),p.source]);});downloadText('\uFEFF'+out.map(r=>r.map(csvEscape).join(',')).join('\r\n'),'ekiden_results_v1.csv','text/csv;charset=utf-8');
 });
@@ -1948,7 +2029,7 @@ const initialParams=new URLSearchParams(location.search),initialScreen=initialPa
 
 // ---------- 管理画面カテゴリタブ (v1.0.7) ----------
 const ADMIN_TAB_KEY='ekiden_admin_category_v1';
-const ADMIN_TAB_CAPTIONS={overview:'大会状況・同期状態・本番前チェック',settings:'年度切替・アクセスコード・大会設定',entries:'申込受付・ファンラン・従来方式のチーム登録・QR',dayprep:'事前参加者名簿・当日チーム編成・各チーム出走登録・本部承認',results:'正式結果・表彰設定・表彰状・記録証・ファンランメダル',timing:'計測コード・正式通過・生計測ログ・参考計測',notices:'参加者向けのお知らせを作成・管理',data:'バックアップ・CSV出力・テスト・初期化',manual:'簡易版・詳細版の大会運営マニュアルを発行'};
+const ADMIN_TAB_CAPTIONS={overview:'大会状況・同期状態・本番前チェック',settings:'年度切替・アクセスコード・大会設定',entries:'申込受付・ファンラン・従来方式のチーム登録・QR',dayprep:'事前参加者名簿・当日チーム編成・各チーム出走登録・本部承認',results:'正式結果・表彰設定・表彰状・記録証・ファンランメダル',timing:'計測コード・正式通過・生計測ログ・参考計測',notices:'参加者向けのお知らせを作成・管理',data:'バックアップ・Excel/CSV出力・テスト・初期化',manual:'簡易版・詳細版の大会運営マニュアルを発行'};
 function setAdminCategoryTab(tab,save=true){if(tab!=='settings')hideRoleCodes();const valid=ADMIN_TAB_CAPTIONS[tab]?tab:'overview';document.querySelectorAll('.admin-category-tab').forEach(btn=>{const active=btn.dataset.adminTab===valid;btn.classList.toggle('active',active);btn.setAttribute('aria-selected',active?'true':'false');});document.querySelectorAll('.admin-tab-panel').forEach(panel=>panel.classList.toggle('admin-tab-visible',panel.dataset.adminCategory===valid));const caption=document.getElementById('adminTabCaption');if(caption)caption.textContent=ADMIN_TAB_CAPTIONS[valid];if(save){try{localStorage.setItem(ADMIN_TAB_KEY,valid);}catch(e){}}}
 function initAdminCategoryTabs(){const tabs=document.getElementById('adminCategoryTabs');if(!tabs)return;tabs.querySelectorAll('.admin-category-tab').forEach(btn=>btn.addEventListener('click',()=>setAdminCategoryTab(btn.dataset.adminTab)));let saved='overview';try{saved=localStorage.getItem(ADMIN_TAB_KEY)||'overview';}catch(e){}setAdminCategoryTab(saved,false);}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initAdminCategoryTabs);else initAdminCategoryTabs();
