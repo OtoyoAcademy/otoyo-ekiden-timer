@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.17" />
+  <link rel="stylesheet" href="styles.css?v=1.1.18" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -96,7 +96,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.17 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.18 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -502,12 +502,13 @@
               <button class="primary-btn" id="addParticipantBtn" type="button">参加者を追加</button>
             </div>
             <div class="action-row wrap dayprep-actions">
-              <button class="secondary-btn" id="downloadParticipantExcelBtn" type="button">Excelテンプレートをダウンロード</button>
+              <button class="secondary-btn" id="downloadParticipantExcelBtn" type="button">Excelテンプレート（空欄）</button>
+              <button class="secondary-btn" id="downloadFilledParticipantExcelBtn" type="button">Excelテンプレート（登録済み情報入り）</button>
               <label class="file-btn">Excelを読み込む<input type="file" id="participantExcelInput" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden /></label>
               <button class="secondary-btn" id="exportParticipantExcelBtn" type="button">参加者名簿をExcel保存</button>
               <button class="danger-btn" id="clearParticipantRosterBtn" type="button">参加者名簿を全削除</button>
             </div>
-            <p class="hint">Excelテンプレートに氏名を入力してください（性別・年齢区分は空欄でも登録できます）。旧「小学生」は学年を確認して新しい区分に変更してください。読み込みは新規追加です（既存の名簿は残ります）。</p>
+            <p class="hint">空欄版または、登録済みの氏名・性別・年齢区分が入ったテンプレートをダウンロードできます。性別・年齢区分は空欄でも登録可。旧「小学生」は学年を確認して新しい区分に変更してください。Excelの読み込みは新規追加です。情報入りテンプレートを読み込むと既存行が重複登録されるため、新規追加する行だけを残してください。</p>
             <p class="hint">「参加者名簿を全削除」は、参加者データだけを削除します。大会設定・チーム枠・アクセスコード・申込・ファンランは残ります。くじ引き後のチーム振り分けや走順がある場合は、それらの参加者割当だけ解除します。</p>
             <div id="participantRosterList" class="table-wrap"></div>
           </article>
@@ -744,6 +745,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.17"></script>
+  <script type="module" src="app.js?v=1.1.18"></script>
 </body>
 </html>
