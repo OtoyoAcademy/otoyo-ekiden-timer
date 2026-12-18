@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.16" />
+  <link rel="stylesheet" href="styles.css?v=1.1.17" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -45,7 +45,6 @@
           </div>
         </div>
 
-        <button class="practice-launch" data-live-only data-open-practice type="button">スタッフ練習モードを開く <small>本番と別のタブ・別データで操作説明</small></button>
         <section class="practice-room-panel" data-practice-only>
           <h2>練習ルーム</h2><p>同じ練習URLを共有すると、スタッフ端末で練習の計測・確認ができます。実名や本番の参加者情報は入力しないでください。</p>
           <div class="practice-room-share"><div id="practiceRoomQr"></div><div><label for="practiceShareUrl">練習専用URL</label><input id="practiceShareUrl" type="text" readonly /><button id="practiceCopyBtn" class="secondary-btn" type="button">URLをコピー</button></div></div>
@@ -74,7 +73,6 @@
           </button>
         </div>
 
-        <button class="flow-entry-btn" type="button" data-go="participant-flow">📍 大会当日の流れ<small>受付・くじ引き・チーム登録から解散まで</small></button>
         <div class="role-buttons" aria-label="利用する画面を選択">
           <button class="role-button participant" data-go="participant">
             <span class="role-icon image-icon"><img src="assets/participant-icon.png" alt="" /></span><span class="role-copy"><strong>参加者・閲覧者</strong><small>お知らせ・チーム記録・正式結果</small></span><span class="role-arrow">›</span>
@@ -85,9 +83,11 @@
           <button class="role-button timer" data-go="timer-login">
             <span class="role-icon">⏱</span><span class="role-copy"><strong>計測係</strong><small>運営計測 A・B・C</small></span><span class="role-arrow">›</span>
           </button>
-          <button class="role-button admin" data-go="admin-login">
-            <span class="role-icon">⚙</span><span class="role-copy"><strong>管理者</strong><small>大会設定・記録確認</small></span><span class="role-arrow">›</span>
-          </button>
+        </div>
+        <div class="top-secondary-actions" aria-label="大会案内・スタッフ用メニュー">
+          <button class="flow-entry-btn" type="button" data-go="participant-flow">📍 大会当日の流れ<small>受付・くじ引き・チーム登録から解散まで</small></button>
+          <button class="practice-launch" data-live-only data-open-practice type="button">スタッフ練習モードを開く <small>本番と別のタブ・別データで操作説明</small></button>
+          <button class="top-admin-entry" type="button" data-go="admin-login"><span aria-hidden="true">⚙</span> 管理者 <span aria-hidden="true">›</span></button>
         </div>
         <div class="top-surface" aria-hidden="true">
           <span class="surface-orb orb-a"></span>
@@ -96,7 +96,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.16 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.17 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -744,6 +744,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.16"></script>
+  <script type="module" src="app.js?v=1.1.17"></script>
 </body>
 </html>
