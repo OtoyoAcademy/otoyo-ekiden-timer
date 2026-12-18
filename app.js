@@ -8,7 +8,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234' };
-const APP_VERSION='1.1.13';
+const APP_VERSION='1.1.14';
 const weakRolePin=code=>!/^\d{4}$/.test(code)||code==='1234'||/^(\d)\1{3}$/.test(code);
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
@@ -782,7 +782,7 @@ function certificateGuideZones(kind){
  const recipient=[33,90,144,22,'チーム名・敬称（下線を含む）'];
  if(kind==='teamAward'||kind==='teamRecordAward')return [title,[24,65,162,15,'順位・完走記録'],recipient,[27,123,156,17,'総合記録'],[28,149,154,48,'表彰本文（大会名を含む）'],...foot];
  if(kind==='individualAward')return [title,[24,65,162,18,'個人賞カテゴリー'],[33,90,144,22,'選手氏名・敬称（下線を含む）'],[27,112,156,10,'チーム名・区間'],[27,123,156,17,'記録'],[28,149,154,48,'表彰本文（大会名を含む）'],...foot];
- if(kind==='recordCertificate')return [[24,44,162,21,'タイトル（記録証）'],[27,71,156,12,'チーム名'],[33,86,144,24,'選手氏名・敬称'],[32,116,146,66,'記録表（区間・距離・記録・順位）'],[28,205,154,27,'本文（大会名を含む）'],[30,234,150,11,'日付'],[40,246,144,26,'主催者・発行者・印（右側）']];
+ if(kind==='recordCertificate')return [[24,44,162,21,'タイトル（記録証）'],[27,71,156,12,'チーム名'],[33,86,144,24,'選手氏名・敬称'],[32,116,146,66,'全出走区間の記録表（区間・距離・記録・順位）'],[28,205,154,27,'本文（大会名を含む）'],[30,234,150,11,'日付'],[40,246,144,26,'主催者・発行者・印（右側）']];
  if(kind==='funRunAward')return [[36,23,138,9,'英字見出し'],[24,33,162,23,'タイトル（がんばったで賞等）'],[27,66,156,15,'ファンラン名'],[32,89,146,24,'参加者氏名・敬称（下線を含む）'],[26,127,158,50,'本文'],[28,229,154,13,'日付'],[32,243,156,26,'主催者・発行者・印（右側）']];
  return [];
 }
@@ -838,6 +838,21 @@ function certificateCommonFoot(cfg){
   const org=cfg.organizerName||state.settings?.eventName||'大会実行委員会',issuer=cfg.issuerName||'大会実行委員長';
   return `<div class="cert-date">${esc(certificateDateText())}</div><div class="cert-issuer"><span>${esc(org)}</span><strong>${esc(issuer)}</strong>${certificateSealHtml(cfg)}</div>`;
 }
+// Keep all of a runner's leg records inside the existing A4/Canva guide area.
+function recordCertificateTableHtml(data){
+  const records=Array.isArray(data.records)&&data.records.length?data.records:[data];
+  if(records.length===1){
+    const r=records[0];
+    return `<div class="record-table"><div><span>出場区間</span><strong>${esc(r.legLabel||'第1区間')}</strong></div><div><span>区間距離</span><strong>${esc(r.distance||'未設定')}</strong></div><div><span>記録</span><strong>${esc(r.lap||'--:--:--')}</strong></div><div><span>区間順位</span><strong>${esc(r.legRank||'—')}</strong></div></div>`;
+  }
+  const split=records.length>12,mid=split?Math.ceil(records.length/2):records.length;
+  const columns=split?[records.slice(0,mid),records.slice(mid)]:[records];
+  const rowHeight=Math.min(10,62/(mid+1));
+  const fontSize=Math.min(split?3.2:4.2,rowHeight*.71);
+  const multipleTeams=new Set(records.map(r=>String(r.teamNo??''))).size>1;
+  const table=rows=>`<table class="record-leg-list"><colgroup><col style="width:26%"><col style="width:23%"><col style="width:34%"><col style="width:17%"></colgroup><thead><tr><th scope="col">${multipleTeams?'区間・組':'出場区間'}</th><th scope="col">距離</th><th scope="col">記録</th><th scope="col">順位</th></tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${esc(r.leg!=null?`第${r.leg}区間`:r.legLabel||'—')}${multipleTeams?`<small>（${esc(r.teamNo)}）</small>`:''}</th><td>${esc(r.distance||'未設定')}</td><td><strong>${esc(r.lap||'--:--:--')}</strong></td><td>${esc(r.legRank||'—')}</td></tr>`).join('')}</tbody></table>`;
+  return `<div class="record-multi-region${split?' two-columns':''}" style="--record-row-height:${rowHeight.toFixed(3)}mm;--record-font:${fontSize.toFixed(3)}mm">${columns.map(table).join('')}</div>`;
+}
 function certificatePageHtml(kind,data){
   const cfg=certificateConfig(),eventName=state.settings?.eventName||'駅伝大会',bg=certificateTemplateUrl(kind);
   if(kind==='teamAward')return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content team-award"><div class="cert-title">表彰状</div><div class="cert-subtitle">${esc(certificateRankLabel(data.rank||1))}</div><div class="cert-recipient">${esc(data.teamName||'チーム名')} <small>殿</small></div><div class="cert-record">総合記録　${esc(data.total||'--:--:--')}</div><div class="cert-body">あなたのチームは「${esc(eventName)}」において<br>頭書の成績を収められました<br>よってその健闘をたたえ ここに表彰します</div>${certificateCommonFoot(cfg)}</div></section>`;
@@ -848,10 +863,20 @@ function certificatePageHtml(kind,data){
     if(!custom)return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content funrun-award funrun-standard"><div class="cert-recipient">${esc(data.name||'さんかしゃ')} <small>さん</small></div>${certificateCommonFoot(cfg)}</div></section>`;
     return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content funrun-award"><div class="funrun-kicker">FUN RUN CERTIFICATE</div><div class="cert-title">${esc(state.settings?.funRunCertificateTitle||'がんばったで賞')}</div><div class="cert-team">${esc(state.settings?.funRunTitle||'ファンラン')}</div><div class="cert-recipient">${esc(data.name||'さんかしゃ')} <small>さん</small></div><div class="cert-body">げんきいっぱい はしって<br>さいごまで よく がんばりました<br>すてきな ちょうせんを ここに たたえます</div>${certificateCommonFoot(cfg)}</div></section>`;
   }
-  return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content record-certificate"><div class="cert-title">記録証</div><div class="cert-team">${esc(data.teamName||'チーム名')}</div><div class="cert-recipient">${esc(data.name||'選手名')} <small>殿</small></div><div class="record-table"><div><span>出場区間</span><strong>${esc(data.legLabel||'第1区間')}</strong></div><div><span>区間距離</span><strong>${esc(data.distance||'未設定')}</strong></div><div><span>記録</span><strong>${esc(data.lap||'--:--:--')}</strong></div><div><span>区間順位</span><strong>${esc(data.legRank||'—')}</strong></div></div><div class="cert-body compact">あなたの「${esc(eventName)}」における記録を<br>ここに証します</div>${certificateCommonFoot(cfg)}</div></section>`;
+  return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content record-certificate"><div class="cert-title">記録証</div><div class="cert-team">${esc(data.teamName||'チーム名')}</div><div class="cert-recipient">${esc(data.name||'選手名')} <small>殿</small></div>${recordCertificateTableHtml(data)}<div class="cert-body compact">あなたの「${esc(eventName)}」における記録を<br>ここに証します</div>${certificateCommonFoot(cfg)}</div></section>`;
 }
 function certificatePrintStyles(){return `
-@page{size:A4 portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#e7edf3;font-family:"Yu Mincho","Hiragino Mincho ProN","Noto Serif JP",serif;color:#172b3c;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{position:sticky;top:0;z-index:5;padding:10px;background:#102b47;color:#fff;text-align:center;font-family:sans-serif}.toolbar button{border:0;border-radius:8px;padding:9px 18px;font-weight:800;cursor:pointer}.cert-page{width:210mm;height:297mm;position:relative;margin:12px auto;background:#fff;overflow:hidden;page-break-after:always;box-shadow:0 8px 28px #0002}.cert-page:last-child{page-break-after:auto}.cert-bg{position:absolute;inset:0;width:210mm;height:297mm;object-fit:fill}.cert-content{position:absolute;inset:0;text-align:center}.cert-title{position:absolute;top:40mm;left:24mm;right:24mm;height:17mm;display:flex;align-items:center;justify-content:center;font-size:13.5mm;font-weight:700;line-height:1;letter-spacing:.13em;color:#1e3550}.cert-subtitle{position:absolute;top:67mm;left:25mm;right:25mm;font-size:8mm;font-weight:700;color:#9b752d}.cert-recipient{position:absolute;top:92mm;left:35mm;right:35mm;min-height:16mm;display:flex;align-items:center;justify-content:center;font-size:9.2mm;font-weight:700;border-bottom:.3mm solid #788795;padding-bottom:1.8mm}.cert-recipient small{font-size:4.5mm;font-weight:500;margin-left:2mm}.cert-detail{position:absolute;top:113mm;left:28mm;right:28mm;font-size:4.6mm}.cert-record{position:absolute;top:125mm;left:28mm;right:28mm;font-size:6.8mm;font-weight:700;color:#183d63}.cert-body{position:absolute;top:151mm;left:30mm;right:30mm;font-size:5.8mm;line-height:2.0}.team-award .cert-body,.individual-award .cert-body{font-size:6.7mm;line-height:2.1}.cert-body.compact{top:205mm;font-size:5.9mm}.cert-date{position:absolute;top:232mm;left:30mm;right:30mm;font-size:4.2mm}.cert-issuer{position:absolute;top:243mm;left:42mm;right:28mm;min-height:22mm;font-size:4.6mm;display:flex;align-items:center;justify-content:flex-end;gap:4mm}.cert-issuer span{font-size:4mm}.cert-issuer strong{font-size:4.8mm}.cert-seal-image{width:18mm;height:18mm;object-fit:contain}.cert-seal-text{--seal-cols:2;--seal-rows:2;position:relative;width:18mm;height:18mm;border:.9mm solid #a91f25;color:#a91f25;display:grid;place-items:center;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:4.1mm;font-weight:900;line-height:1;background:rgba(255,255,255,.18);box-shadow:inset 0 0 0 .4mm #a91f25;padding:1.6mm}.cert-seal-text:after{content:"";position:absolute;inset:.75mm;border:.25mm solid rgba(169,31,37,.8);pointer-events:none}.seal-glyph-grid{width:100%;height:100%;display:grid;grid-template-columns:repeat(var(--seal-cols),1fr);grid-template-rows:repeat(var(--seal-rows),1fr);align-items:center;justify-items:center}.seal-glyph-grid i{font-style:normal;line-height:1}.cert-team{position:absolute;top:74mm;left:28mm;right:28mm;font-size:5.2mm}.record-certificate{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#163d62}.record-certificate .cert-title{top:46mm;height:17mm;font-size:13mm;letter-spacing:.11em;color:#173f65}.record-certificate .cert-team{top:73mm;font-size:5.4mm;font-weight:800;color:#3d6f99}.record-certificate .cert-recipient{top:88mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;color:#152f49;font-size:8.8mm;border-bottom:none;padding-bottom:0}.record-table{position:absolute;top:118mm;left:34mm;right:34mm;font-size:4.5mm;text-align:left;border:.32mm solid #a9cbea;border-radius:4mm;overflow:hidden;background:rgba(255,255,255,.82)}.record-table>div{display:grid;grid-template-columns:1fr 1.35fr;gap:7mm;padding:3.1mm 4mm;min-height:15mm;align-items:center}.record-table>div+div{border-top:.22mm solid #c7dceb}.record-table strong{text-align:right;font-size:5mm;color:#113e68}.record-certificate .cert-body.compact{top:207mm}.record-certificate .cert-date{top:236mm}.record-certificate .cert-issuer{top:247mm}.funrun-kicker{position:absolute;top:25mm;left:38mm;right:38mm;font-family:Arial,sans-serif;font-size:3mm;font-weight:700;letter-spacing:.24em;color:#668f79}.funrun-award{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#38584a}.funrun-award .cert-title{top:35mm;height:19mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:15mm;color:#3e765e;letter-spacing:.035em}.funrun-award .cert-team{top:68mm;font-size:5.8mm;color:#7c6b3d;letter-spacing:.10em;font-weight:800}.funrun-award .cert-recipient{top:91mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:10.8mm;border-bottom:.35mm solid #9fb5a7;color:#284f3d}.funrun-award .cert-body{top:129mm;left:28mm;right:28mm;font-size:7.1mm;line-height:2.05;font-weight:600}.funrun-award .cert-date{top:231mm;font-size:5.2mm;font-weight:700}.funrun-award .cert-issuer{top:245mm;left:34mm;right:24mm;font-size:5.2mm}.funrun-award .cert-issuer span{font-size:4.8mm}.funrun-award .cert-issuer strong{font-size:5.6mm}.funrun-standard .cert-recipient{top:101mm;left:30mm;right:30mm;min-height:20mm;font-size:11.2mm;border-bottom:none;padding-bottom:0;color:#0f5a35;font-family:"Yu Mincho","Hiragino Mincho ProN",serif}.funrun-standard .cert-recipient small{font-size:5.5mm;color:#0f5a35}.funrun-standard .cert-date{top:216mm;font-size:5.8mm;font-weight:700;color:#0f5a35}.funrun-standard .cert-issuer{top:237mm;left:28mm;right:26mm;min-height:25mm;color:#0f5a35;gap:5mm}.funrun-standard .cert-issuer span{font-size:5.4mm;font-weight:700}.funrun-standard .cert-issuer strong{font-size:5.8mm;font-weight:800}.funrun-standard .cert-seal-image,.funrun-standard .cert-seal-text{width:19mm;height:19mm}@media print{body{background:#fff}.toolbar{display:none}.cert-page{margin:0;box-shadow:none}}`}
+@page{size:A4 portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#e7edf3;font-family:"Yu Mincho","Hiragino Mincho ProN","Noto Serif JP",serif;color:#172b3c;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{position:sticky;top:0;z-index:5;padding:10px;background:#102b47;color:#fff;text-align:center;font-family:sans-serif}.toolbar button{border:0;border-radius:8px;padding:9px 18px;font-weight:800;cursor:pointer}.cert-page{width:210mm;height:297mm;position:relative;margin:12px auto;background:#fff;overflow:hidden;page-break-after:always;box-shadow:0 8px 28px #0002}.cert-page:last-child{page-break-after:auto}.cert-bg{position:absolute;inset:0;width:210mm;height:297mm;object-fit:fill}.cert-content{position:absolute;inset:0;text-align:center}.cert-title{position:absolute;top:40mm;left:24mm;right:24mm;height:17mm;display:flex;align-items:center;justify-content:center;font-size:13.5mm;font-weight:700;line-height:1;letter-spacing:.13em;color:#1e3550}.cert-subtitle{position:absolute;top:67mm;left:25mm;right:25mm;font-size:8mm;font-weight:700;color:#9b752d}.cert-recipient{position:absolute;top:92mm;left:35mm;right:35mm;min-height:16mm;display:flex;align-items:center;justify-content:center;font-size:9.2mm;font-weight:700;border-bottom:.3mm solid #788795;padding-bottom:1.8mm}.cert-recipient small{font-size:4.5mm;font-weight:500;margin-left:2mm}.cert-detail{position:absolute;top:113mm;left:28mm;right:28mm;font-size:4.6mm}.cert-record{position:absolute;top:125mm;left:28mm;right:28mm;font-size:6.8mm;font-weight:700;color:#183d63}.cert-body{position:absolute;top:151mm;left:30mm;right:30mm;font-size:5.8mm;line-height:2.0}.team-award .cert-body,.individual-award .cert-body{font-size:6.7mm;line-height:2.1}.cert-body.compact{top:205mm;font-size:5.9mm}.cert-date{position:absolute;top:232mm;left:30mm;right:30mm;font-size:4.2mm}.cert-issuer{position:absolute;top:243mm;left:42mm;right:28mm;min-height:22mm;font-size:4.6mm;display:flex;align-items:center;justify-content:flex-end;gap:4mm}.cert-issuer span{font-size:4mm}.cert-issuer strong{font-size:4.8mm}.cert-seal-image{width:18mm;height:18mm;object-fit:contain}.cert-seal-text{--seal-cols:2;--seal-rows:2;position:relative;width:18mm;height:18mm;border:.9mm solid #a91f25;color:#a91f25;display:grid;place-items:center;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:4.1mm;font-weight:900;line-height:1;background:rgba(255,255,255,.18);box-shadow:inset 0 0 0 .4mm #a91f25;padding:1.6mm}.cert-seal-text:after{content:"";position:absolute;inset:.75mm;border:.25mm solid rgba(169,31,37,.8);pointer-events:none}.seal-glyph-grid{width:100%;height:100%;display:grid;grid-template-columns:repeat(var(--seal-cols),1fr);grid-template-rows:repeat(var(--seal-rows),1fr);align-items:center;justify-items:center}.seal-glyph-grid i{font-style:normal;line-height:1}.cert-team{position:absolute;top:74mm;left:28mm;right:28mm;font-size:5.2mm}.record-certificate{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#163d62}.record-certificate .cert-title{top:46mm;height:17mm;font-size:13mm;letter-spacing:.11em;color:#173f65}.record-certificate .cert-team{top:73mm;font-size:5.4mm;font-weight:800;color:#3d6f99}.record-certificate .cert-recipient{top:88mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;color:#152f49;font-size:8.8mm;border-bottom:none;padding-bottom:0}.record-table{position:absolute;top:118mm;left:34mm;right:34mm;font-size:4.5mm;text-align:left;border:.32mm solid #a9cbea;border-radius:4mm;overflow:hidden;background:rgba(255,255,255,.82)}.record-table>div{display:grid;grid-template-columns:1fr 1.35fr;gap:7mm;padding:3.1mm 4mm;min-height:15mm;align-items:center}.record-table>div+div{border-top:.22mm solid #c7dceb}.record-table strong{text-align:right;font-size:5mm;color:#113e68}/* Multiple legs: one row per recorded leg. Up to 30 legs fit in the same guide region. */
+.record-multi-region{position:absolute;top:118mm;left:34mm;right:34mm;height:64mm;display:flex;align-items:center;justify-content:center;gap:3mm;font-size:var(--record-font);line-height:1.06;font-variant-numeric:tabular-nums}
+.record-leg-list{width:100%;table-layout:fixed;border-collapse:collapse;background:rgba(255,255,255,.88);border:.32mm solid #a9cbea}
+.record-multi-region.two-columns .record-leg-list{width:calc(50% - 1.5mm)}
+.record-multi-region.two-columns{align-items:flex-start;padding-top:1mm}
+.record-leg-list th,.record-leg-list td{height:var(--record-row-height);padding:.15mm .3mm;text-align:center;vertical-align:middle;border:.22mm solid #c7dceb;white-space:nowrap}
+.record-leg-list thead th{font-weight:700;background:#e8f3fb;color:#173f65}
+.record-leg-list tbody th{font-weight:600}
+.record-leg-list strong{font-weight:800;color:#113e68}
+.record-leg-list small{font-size:.75em;font-weight:400}
+.record-certificate .cert-body.compact{top:207mm}.record-certificate .cert-date{top:236mm}.record-certificate .cert-issuer{top:247mm}.funrun-kicker{position:absolute;top:25mm;left:38mm;right:38mm;font-family:Arial,sans-serif;font-size:3mm;font-weight:700;letter-spacing:.24em;color:#668f79}.funrun-award{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#38584a}.funrun-award .cert-title{top:35mm;height:19mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:15mm;color:#3e765e;letter-spacing:.035em}.funrun-award .cert-team{top:68mm;font-size:5.8mm;color:#7c6b3d;letter-spacing:.10em;font-weight:800}.funrun-award .cert-recipient{top:91mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:10.8mm;border-bottom:.35mm solid #9fb5a7;color:#284f3d}.funrun-award .cert-body{top:129mm;left:28mm;right:28mm;font-size:7.1mm;line-height:2.05;font-weight:600}.funrun-award .cert-date{top:231mm;font-size:5.2mm;font-weight:700}.funrun-award .cert-issuer{top:245mm;left:34mm;right:24mm;font-size:5.2mm}.funrun-award .cert-issuer span{font-size:4.8mm}.funrun-award .cert-issuer strong{font-size:5.6mm}.funrun-standard .cert-recipient{top:101mm;left:30mm;right:30mm;min-height:20mm;font-size:11.2mm;border-bottom:none;padding-bottom:0;color:#0f5a35;font-family:"Yu Mincho","Hiragino Mincho ProN",serif}.funrun-standard .cert-recipient small{font-size:5.5mm;color:#0f5a35}.funrun-standard .cert-date{top:216mm;font-size:5.8mm;font-weight:700;color:#0f5a35}.funrun-standard .cert-issuer{top:237mm;left:28mm;right:26mm;min-height:25mm;color:#0f5a35;gap:5mm}.funrun-standard .cert-issuer span{font-size:5.4mm;font-weight:700}.funrun-standard .cert-issuer strong{font-size:5.8mm;font-weight:800}.funrun-standard .cert-seal-image,.funrun-standard .cert-seal-text{width:19mm;height:19mm}@media print{body{background:#fff}.toolbar{display:none}.cert-page{margin:0;box-shadow:none}}`}
 function openCertificatePages(pages,title='証書プレビュー'){
   if(!pages.length){toast('出力できるデータがありません');return;}const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${certificatePrintStyles()}</style></head><body><div class="toolbar"><button onclick="window.print()">PDF・印刷</button>　${esc(title)}（${pages.length}枚）</div>${pages.join('')}</body></html>`);w.document.close();
 }
@@ -862,12 +887,41 @@ function sampleCertificateData(kind){
   if(kind==='individualAward')return {category:'中学生・男子 最速',name:'大豊 太郎',teamName:'サンプルチーム',legLabel:legLabel(1),lap:'00:08:24.00'};
   return {name:'大豊 花子',teamName:'サンプルチーム',legLabel:legLabel(1),distance:legDistanceLabel(1)||'2.5km',lap:'00:09:12.00',legRank:'3位'};
 }
-async function previewCertificate(kind){await refreshCertificateAssetUrls();openCertificatePages([certificatePageHtml(kind,sampleCertificateData(kind))],'証書サンプル');}
+// Use a participant ID when present; legacy records can be linked to a unique
+// matching ID in their own team. Never merge distinct IDs or same names across teams.
+function certificateRunnerName(name){return String(name??'').trim().replace(/\s+/g,' ');}
+function certificateRunnerId(team,runner){
+  if(runner?.participantId!=null&&String(runner.participantId).trim())return String(runner.participantId);
+  const name=certificateRunnerName(runner?.name);if(!name)return '';
+  const matches=new Set();
+  (team?.members||[]).forEach(m=>{if(m?.id!=null&&String(m.id).trim()&&certificateRunnerName(m.name)===name)matches.add(String(m.id));});
+  (team?.runners||[]).forEach(r=>{if(r?.participantId!=null&&String(r.participantId).trim()&&certificateRunnerName(r.name)===name)matches.add(String(r.participantId));});
+  return matches.size===1?[...matches][0]:'';
+}
+function multiRecordCertificateSample(){
+  const sample=sampleCertificateData('recordCertificate');
+  const count=Math.min(3,getLegCount());
+  return {...sample,records:Array.from({length:count},(_,i)=>({leg:i+1,legLabel:legLabel(i+1),distance:legDistanceLabel(i+1)||'2.5km',lap:['00:09:12.00','00:10:28.40','00:08:56.20'][i],legRank:['3位','5位','2位'][i]}))};
+}
+async function previewCertificate(kind){
+  await refreshCertificateAssetUrls();
+  const samples=[sampleCertificateData(kind)];
+  if(kind==='recordCertificate'&&getLegCount()>1)samples.push(multiRecordCertificateSample());
+  openCertificatePages(samples.map(data=>certificatePageHtml(kind,data)),'証書サンプル');
+}
 function allRunnerCertificateRecords(){
-  const passes=computedPasses().slice().sort((a,b)=>naturalCompare(a.teamNo,b.teamNo)||a.leg-b.leg),byLeg={};
-  passes.forEach(p=>{const lap=lapTime(p);if(lap==null)return;(byLeg[p.leg]??=[]).push({p,lap});});
+  const passes=computedPasses().slice().sort((a,b)=>naturalCompare(a.teamNo,b.teamNo)||a.leg-b.leg),byLeg={},groups=new Map();
+  const timed=passes.map(p=>({p,lap:lapTime(p)}));
+  timed.forEach(({p,lap})=>{if(lap==null)return;(byLeg[p.leg]??=[]).push({p,lap});});
   const ranks={};Object.entries(byLeg).forEach(([leg,rows])=>{rows.sort((a,b)=>a.lap-b.lap);let last=null,rank=0;rows.forEach((x,i)=>{if(x.lap!==last)rank=i+1;last=x.lap;ranks[`${x.p.teamNo}:${x.p.leg}`]=rank;});});
-  return passes.map(p=>{const r=runnerFor(p.teamNo,p.leg)||{};return {name:r.name||'走者未登録',teamName:p.teamName,legLabel:legLabel(p.leg),distance:legDistanceLabel(p.leg)||'未設定',lap:fmtClock(lapTime(p)),legRank:ranks[`${p.teamNo}:${p.leg}`]?`${ranks[`${p.teamNo}:${p.leg}`]}位`:'—'};});
+  timed.forEach(({p,lap})=>{
+    const runner=runnerFor(p.teamNo,p.leg)||{},name=certificateRunnerName(runner.name),id=certificateRunnerId(getTeam(p.teamNo),runner);
+    const key=JSON.stringify(id?['participant',id]:name?['legacy',String(p.teamNo),name]:['unregistered',String(p.teamNo),p.leg]);
+    if(!groups.has(key))groups.set(key,{name:runner.name||'走者未登録',teamNames:new Map(),records:[]});
+    const group=groups.get(key);group.teamNames.set(String(p.teamNo),p.teamName||`チーム${p.teamNo}`);
+    group.records.push({teamNo:String(p.teamNo),leg:p.leg,legLabel:legLabel(p.leg),distance:legDistanceLabel(p.leg)||'未設定',lap:lap==null?'--:--:--':fmtClock(lap),legRank:ranks[`${p.teamNo}:${p.leg}`]? `${ranks[`${p.teamNo}:${p.leg}`]}位`:'—'});
+  });
+  return [...groups.values()].map(g=>({name:g.name,teamName:[...g.teamNames.values()].join(' / '),records:g.records.sort((a,b)=>a.leg-b.leg||naturalCompare(a.teamNo,b.teamNo))}));
 }
 async function printAwardCertificates(){
   await refreshCertificateAssetUrls();const pages=[];awardTeamRows().forEach(r=>pages.push(certificatePageHtml('teamAward',{rank:r.rank,teamName:r.team.teamName,total:fmtClock(r.total)})));
@@ -1276,10 +1330,15 @@ function renderTeamDetail(){
   document.getElementById('teamDetailRunnerCount').textContent=`${runners.filter(r=>r.name).length}/${getLegCount()}区間`;
 }
 function saveTeamDetail(){
-  const {app,team}=teamDetailData();if(!app&&!team)return;
+  const {app,team,runners:previousRunners}=teamDetailData();if(!app&&!team)return;
   const teamName=document.getElementById('teamDetailTeamName').value.trim();
-  const rows=[...document.querySelectorAll('#teamDetailRunnerRows tr')];
-  const runners=rows.map(row=>({leg:Number(row.dataset.teamDetailLeg),name:row.querySelector('[data-detail-runner-name]').value.trim(),sex:row.querySelector('[data-detail-runner-sex]').value,ageGroup:row.querySelector('[data-detail-runner-group]').value}));
+  const rows=[...document.querySelectorAll('#teamDetailRunnerRows tr')],previousByLeg=new Map(previousRunners.map(r=>[r.leg,r]));
+  const runners=rows.map(row=>{
+    const next={leg:Number(row.dataset.teamDetailLeg),name:row.querySelector('[data-detail-runner-name]').value.trim(),sex:row.querySelector('[data-detail-runner-sex]').value,ageGroup:row.querySelector('[data-detail-runner-group]').value};
+    const previous=previousByLeg.get(next.leg);
+    if(team&&next.name){const id=certificateRunnerId(team,certificateRunnerName(previous?.name)===certificateRunnerName(next.name)?previous:next);if(id)next.participantId=id;}
+    return next;
+  });
   if(app){const contact={...(app.contact||{}),repName:document.getElementById('teamDetailRepName').value.trim(),phone:document.getElementById('teamDetailPhone').value.trim(),email:document.getElementById('teamDetailEmail').value.trim()};queueWrite(`applications/${app.id}`,{...app,teamName,contact,runners,notes:document.getElementById('teamDetailNotes').value.trim(),updatedAt:syncedNow()});}
   if(team){const nextTeams={...(state.teams||{}),[teamKey(team.teamNo)]:{...team,teamName:teamName||team.teamName||'（チーム名未設定）',runners}};queueWrite('teams',nextTeams);}
   const filled=runners.filter(r=>r.name).length;
@@ -1739,7 +1798,7 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
     {title:'記録確認・結果公開・表彰',sub:'05 / 本部・記録担当',sections:[
       sec('計測記録を確認する',['管理者 → 計測管理 → 正式通過記録でチーム、区間、走者、時刻、根拠、計測人数・差を照合。必要な場合のみ「時刻修正」（HH:MM:SS.cc）。','誤ったチームを押した記録は「運営側 生計測ログ」で正しいチームに変更または削除。欠落時は「チーム参考計測」で照合し、必要な記録だけ「正式記録に採用」。採用取消も可能。']),
       sec('表彰候補を確認する',['結果・表彰でチーム順位・個人表彰候補を確認。表彰設定の上位何位、個人賞の種類が正しいか確認する。','同一選手が複数区間を走った場合、個人賞はその選手の最速ラップ1本。全個人表彰を通じて1人1回のみ受賞し、重複時は次の別選手が繰り上がる。同タイムは同順位・同時受賞。','男女別・年代別・年代×男女別は、性別と年齢区分の両方が有効な選手のみ対象。大会個人最速・チーム表彰は未設定でも対象。']),
-      sec('正式結果と証書を発行する',['記録確認を終えて「正式結果を公開」「個人賞を公開」を必要に応じて操作。参加者・閲覧者画面から公開状態を確認する。','表彰状・記録証テンプレートの発行者等を確認。「表彰状を一括PDF・印刷」「チーム記録賞を一括PDF・印刷」「個人記録証を一括PDF・印刷」で発行する。印刷画面からPDF保存も可能。']),
+      sec('正式結果と証書を発行する',['記録確認を終えて「正式結果を公開」「個人賞を公開」を必要に応じて操作。参加者・閲覧者画面から公開状態を確認する。','表彰状・記録証テンプレートの発行者等を確認。「表彰状を一括PDF・印刷」「チーム記録賞を一括PDF・印刷」「個人記録証を一括PDF・印刷」で発行する。個人記録証は同じ選手の出走区間を1人1枚にまとめます。印刷画面からPDF保存も可能。']),
       sec('大会データを保存する',['データ管理 → 現在大会をJSONバックアップ。計測記録Excelを保存・印刷する（区間別・総合・個人最速・生計測・参考計測）。未送信0件と同期状態を確認し、最終版を保管する。'])],note:'速報と正式結果を区別する。公開前に誤記録・欠落・表彰候補を確認し、個人情報を含むファイルの共有先に注意する。'},
     {title:'補助機能・トラブル対応',sub:'06 / 本部・全係',sections:[
       sec('お知らせ・参加者閲覧・ファンラン',['お知らせタブで見出し、対象、表示種別、本文を設定し「掲示板に投稿」。参加者・閲覧者はお知らせ、チーム・記録（速報）、公開後の正式結果を閲覧できる。','従来方式の駅伝申込を使用する場合は申込・参加者の申込一覧から内容確認・承認・差戻し。外部申込を手動登録することもできる。当日くじ引き方式と重複登録しない。','ファンラン機能使用時は受付QRまたは本部の「当日受付を追加」。参加済みにすると参加証・メダルの一括出力対象になる。結果・表彰でメダルを印刷する。ファンランの年齢区分は駅伝と異なる。']),

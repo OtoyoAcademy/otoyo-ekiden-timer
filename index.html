@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.13" />
+  <link rel="stylesheet" href="styles.css?v=1.1.14" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -88,7 +88,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.13 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.14 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -402,7 +402,7 @@
                 <div class="action-row wrap"><button class="primary-btn" data-download-cert-guide="individualAward" type="button">文字配置ガイドPNG</button><button class="secondary-btn" data-download-cert-template="individualAward" type="button">標準PNGをダウンロード</button><label class="file-btn">背景画像をアップロード<input type="file" data-upload-cert-template="individualAward" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="individualAward" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="individualAward" type="button">文字入りプレビュー</button></div>
               </div>
               <div class="certificate-template-card">
-                <div class="certificate-template-head"><h3>個人記録証</h3><span>区間記録</span></div>
+                <div class="certificate-template-head"><h3>個人記録証</h3><span>全区間を1人1枚</span></div>
                 <img id="recordCertificateTemplatePreview" alt="個人記録証テンプレート" />
                 <div class="template-status" id="recordCertificateTemplateStatus">標準テンプレート</div>
                 <div class="action-row wrap"><button class="primary-btn" data-download-cert-guide="recordCertificate" type="button">文字配置ガイドPNG</button><button class="secondary-btn" data-download-cert-template="recordCertificate" type="button">標準PNGをダウンロード</button><label class="file-btn">背景画像をアップロード<input type="file" data-upload-cert-template="recordCertificate" accept="image/png,image/jpeg,image/webp" hidden /></label><button class="text-btn" data-reset-cert-template="recordCertificate" type="button">標準に戻す</button><button class="tiny-btn green" data-preview-cert="recordCertificate" type="button">文字入りプレビュー</button></div>
@@ -714,6 +714,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.13"></script>
+  <script type="module" src="app.js?v=1.1.14"></script>
 </body>
 </html>
