@@ -164,3 +164,26 @@ html.public-refresh-enabled{overscroll-behavior-y:contain}
 .public-refresh-btn:disabled{opacity:.6;cursor:wait} 
 .pull-refresh-indicator{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translateX(-50%);z-index:1000;max-width:calc(100% - 24px);width:max-content;text-align:center;background:#143b5b;color:white;padding:10px 16px;border-radius:20px;box-shadow:0 3px 14px #17324d33;font-size:13px;font-weight:700;pointer-events:none} 
 .participant-notice-body{overflow-wrap:anywhere} 
+
+/* Individual certificate ranking visibility */
+.record-rank-settings{margin:16px 0;padding:14px;border:1px solid #cbd9e5;border-radius:12px;min-width:0;background:#f7fafc}
+.record-rank-settings legend{font-size:1rem;font-weight:800;color:#173e60;padding:0 6px}
+.record-rank-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.record-rank-options label{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:3px 8px;font-weight:800;border:1px solid #c6d5e2;border-radius:8px;background:#fff;min-height:58px;padding:10px;color:#173e60;cursor:pointer}
+.record-rank-options input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:#167dc2}
+.record-rank-options small{grid-column:2;font-size:.77rem;color:#5b7185;font-weight:500}
+.record-rank-settings .hint{margin:10px 0}
+@media(max-width:680px){.record-rank-options{grid-template-columns:1fr}}
+
+/* Isolated staff practice room and review-before-delete */
+[data-practice-only]{display:none!important}
+.practice-mode [data-practice-only]{display:revert!important}
+.practice-mode [data-live-only]{display:none!important}
+.practice-mode .practice-banner{display:flex!important;position:sticky;top:0;z-index:40;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;background:#7c3810;color:#fff;border-bottom:3px solid #ffd591}
+.practice-banner strong,.practice-banner small{display:block}.practice-banner small{font-size:11px}.practice-banner button{border:1px solid #fff8;border-radius:8px;padding:8px 11px;background:#fff;color:#7c3810;font-weight:800;white-space:nowrap}
+.practice-mode .app-topbar{position:relative;top:auto}.practice-mode .hero-card{border:2px solid #d49136}
+.practice-launch{display:block;width:100%;margin:12px 0;padding:12px;border:1px solid #d9a66e;border-radius:12px;background:#fff7e9;color:#7c3810;font-weight:800;text-align:center}
+.practice-launch small{display:block;font-size:11px;font-weight:500}
+.practice-room-panel{padding:14px;margin:12px 0;border:2px solid #d9a66e;border-radius:12px;background:#fff9ed;color:#633511}
+.practice-room-panel h2{margin:0 0 5px;font-size:19px}.practice-room-panel p{font-size:13px;margin:7px 0}.practice-room-share{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px;margin:8px 0}.practice-room-share input{display:block;width:100%;border:1px solid #d9a66e;padding:7px;border-radius:6px;font-size:12px;margin:4px 0}.practice-room-share label{font-size:12px;font-weight:bold}.practice-pins{line-height:1.6}.practice-room-panel .action-row{gap:6px;align-items:center}
+.cleanup-group{margin:8px 0;border:1px solid #d7e3ec;border-radius:10px;padding:9px;background:#f8fbfd}.cleanup-group summary{cursor:pointer;font-weight:800;color:#173e60}.cleanup-rows{max-height:300px;overflow:auto;margin-top:7px}.cleanup-team,.cleanup-row{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1px solid #e4eaf0;min-width:0}.cleanup-team{justify-content:space-between}.cleanup-team small{display:block;font-size:11px;color:#607080}.cleanup-team select{max-width:50%;border:1px solid #c5d5e1;border-radius:6px;padding:6px;background:white}.cleanup-row input{width:20px;height:20px;flex:none;accent-color:#167dc2}.cleanup-row span{overflow-wrap:anywhere}.cleanup-candidate{display:inline-block;background:#fff1d4;color:#8a4e00;border-radius:6px;padding:2px 5px;font-size:10px;font-weight:700}.cleanup-summary{font-size:13px;font-weight:700;line-height:1.6;white-space:normal;color:#713c13}.cleanup-summary:empty{display:none}

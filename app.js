@@ -1,6 +1,9 @@
-const STORAGE_KEY = 'ekiden_timer_v14_state';
-const QUEUE_KEY = 'ekiden_timer_v14_queue';
-const DEVICE_KEY = 'ekiden_timer_v14_device';
+// Practice is fail-closed: never access production storage, auth or database client.
+const PRACTICE_MODE=new URLSearchParams(location.search).has('practice');
+const PRACTICE_ROOM=PRACTICE_MODE?(()=>{const raw=new URLSearchParams(location.search).get('practice');if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw||''))return raw.toLowerCase();const id=crypto.randomUUID(),u=new URL(location.href);u.searchParams.set('practice',id);history.replaceState(null,'',u);return id;})():'';
+const PRACTICE_CODES={admin:'2468','operator:A':'2461','operator:B':'2462','operator:C':'2463'};
+const storageScope=PRACTICE_MODE?'ekiden_practice_v1_'+PRACTICE_ROOM:'ekiden_timer_v14';
+const STORAGE_KEY=storageScope+'_state',QUEUE_KEY=storageScope+'_queue',DEVICE_KEY=storageScope+'_device';
 const ROOT_PATH = (window.EKIDEN_APP_OPTIONS && window.EKIDEN_APP_OPTIONS.rootPath) || 'ekidenTimerV02';
 const PASSAGE_WINDOW_MS = 2500;
 const SPREAD_WARNING_MS = 500;
@@ -8,7 +11,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234' };
-const APP_VERSION='1.1.14';
+const APP_VERSION='1.1.16';
 const weakRolePin=code=>!/^\d{4}$/.test(code)||code==='1234'||/^(\d)\1{3}$/.test(code);
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
@@ -39,6 +42,7 @@ function funRunAnimalInfo(v){return FUNRUN_ANIMALS[funRunAnimalKey(v)];}
 function funRunCategoryHiragana(v){return ({'未就学':'みしゅうがく','小学生':'しょうがくせい','中学生':'ちゅうがくせい','高校生':'こうこうせい','一般':'いっぱん'})[v]||String(v||'').replace(/歳/g,'さい');}
 
 
+let practiceClient=null,practiceConnected=false,practiceRevision=-1,practiceFlushing=false,practiceReading=false,practiceConnecting=false,practicePollTimer=null;
 let currentScreen = 'top';
 let currentOperator = null;
 let currentTeamNo = null;
@@ -66,7 +70,7 @@ let pendingQueue = loadQueue();
 function freshState(){
   return {
     meta:{ raceStatus:'before', startAt:null, finishAt:null, notice:DEFAULT_NOTICE, version:100, eventId:'legacy-current', eventYear:null },
-    settings:{ eventName:'大豊学園駅伝大会', eventDate:'', entryDeadline:'', venue:'大豊学園', contact:'大会事務局', assemblyTime:'', ekidenEntryEnabled:true, entryOpen:true, funRunEnabled:true, funRunEntryOpen:true, funRunTitle:'ファンラン', funRunCertificateTitle:'がんばったで賞', legCount:15, legDistances:{}, teamColors:{}, certificate:{ organizerName:'', issuerName:'大会実行委員長', sealMode:'text', sealText:'大豊学園', sealImagePath:'', templates:{teamAward:'',teamRecordAward:'',individualAward:'',recordCertificate:'',funRunAward:''} }, production:{codesConfirmed:false,lastBackupAt:null} },
+    settings:{ eventName:'大豊学園駅伝大会', eventDate:'', entryDeadline:'', venue:'大豊学園', contact:'大会事務局', assemblyTime:'', ekidenEntryEnabled:true, entryOpen:true, funRunEnabled:true, funRunEntryOpen:true, funRunTitle:'ファンラン', funRunCertificateTitle:'がんばったで賞', legCount:15, legDistances:{}, teamColors:{}, certificate:{ organizerName:'', issuerName:'大会実行委員長', sealMode:'text', sealText:'大豊学園', sealImagePath:'', recordRanks:{overall:false,gender:false,category:false}, templates:{teamAward:'',teamRecordAward:'',individualAward:'',recordCertificate:'',funRunAward:''} }, production:{codesConfirmed:false,lastBackupAt:null} },
     applications:{},
     participants:{},
     funRunEntries:{},
@@ -104,7 +108,7 @@ function normalizeState(raw){
   };
 }
 function loadLocalState(){
-  try{return normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY)||'{}'));}catch{return freshState();}
+  try{const raw=localStorage.getItem(STORAGE_KEY);return raw?normalizeState(JSON.parse(raw)):(PRACTICE_MODE?practiceSeedState():freshState());}catch{return PRACTICE_MODE?practiceSeedState():freshState();}
 }
 function saveLocalSnapshot(){
   localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
@@ -331,6 +335,7 @@ async function sha256(text){
   const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(text))); return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');
 }
 async function verifyCode(kind,code,operator=null){
+  if(PRACTICE_MODE)return String(code)===PRACTICE_CODES[kind==='operator'?'operator:'+operator:kind];
   if(kind==='admin'){
     const hash=state.credentials.adminHash; return hash?await sha256(code)===hash:String(code)===DEFAULT_CODES.admin;
   }
@@ -351,7 +356,7 @@ function removeByPath(obj,path){
   for(let i=0;i<parts.length-1;i++){cur=cur?.[parts[i]];if(!cur)return;} delete cur[parts.at(-1)];
 }
 function mergePending(raw){
-  const copy=structuredClone(raw||{}); pendingQueue.forEach(op=>{if(op.remove)removeByPath(copy,op.path);else setByPath(copy,op.path,op.value);}); return copy;
+  let copy=structuredClone(raw||{}); pendingQueue.forEach(op=>{if(PRACTICE_MODE&&op.eventId&&op.eventId!==String(copy.meta?.eventId||''))return;if(PRACTICE_MODE&&op.path==='@reset')copy=structuredClone(op.value);else if(op.remove)removeByPath(copy,op.path);else setByPath(copy,op.path,op.value);}); return copy;
 }
 function localApply(path,value,remove=false){
   if(remove)removeByPath(state,path);else setByPath(state,path,value); saveLocalSnapshot(); renderCurrent();
@@ -369,12 +374,13 @@ function sanitizeRemoteValue(path,value){
   return v;
 }
 function queueWrite(path,value,remove=false){
+  if(PRACTICE_MODE){enqueuePracticeWrite(path,value,remove);return;}
   if(!supabaseMode){localApply(path,value,remove);return;}
   if(remove)removeByPath(state,path);else setByPath(state,path,value); saveLocalSnapshot(); renderCurrent();
   const op={id:makeId('q'),path,value:sanitizeRemoteValue(path,value),remove};pendingQueue.push(op);saveQueue();sendQueuedOp(op);
 }
 async function sendQueuedOp(op){
-  if(!supabaseReady||!sb)return;
+  if(PRACTICE_MODE||!supabaseReady||!sb)return;
   try{
     let error=null;
     if(op.remove){({error}=await sb.from('ekiden_kv').delete().eq('path',op.path));}
@@ -391,7 +397,7 @@ async function sendQueuedOp(op){
     pendingQueue=pendingQueue.filter(x=>x.id!==op.id);saveQueue();
   }catch(err){console.warn('Supabase write pending',op.path,err?.message||err);}
 }
-function flushQueue(){pendingQueue.slice().forEach(sendQueuedOp);}
+function flushQueue(){if(PRACTICE_MODE){flushPracticeQueue();return;}pendingQueue.slice().forEach(sendQueuedOp);}
 async function purgeCurrentEventRows(){
   const prefixes=['applications','participants','funRunEntries','teams','officialMeasurements','teamMeasurements','adoptions','overrides','locks','notices'];
   if(!supabaseMode||!supabaseReady||!sb){prefixes.forEach(k=>{state[k]=k==='locks'?{operators:{},teams:{}}:{};});saveLocalSnapshot();return true;}
@@ -401,12 +407,11 @@ async function purgeCurrentEventRows(){
   }
   return true;
 }
-function stateFromRows(rows){const next=freshState();for(const row of rows||[]){if(row?.path)setByPath(next,row.path,row.value);}return normalizeState(mergePending(next));}
+function stateFromRows(rows,includePending=true){const next=freshState();for(const row of [...(rows||[])].sort((a,b)=>a.path.split('/').length-b.path.split('/').length||a.path.localeCompare(b.path))){if(row?.path)setByPath(next,row.path,structuredClone(row.value));}return normalizeState(includePending?mergePending(next):next);}
 async function refreshRemoteState(){
   if(!supabaseReady||!sb)return;
-  const {data,error}=await sb.from('ekiden_kv').select('path,value');
-  if(error){console.warn('Supabase state read failed',error);return;}
-  state=stateFromRows(data);saveLocalSnapshot();renderCurrent();
+  const rows=[];for(let offset=0;;offset+=500){const {data,error}=await sb.from('ekiden_kv').select('path,value').order('path').range(offset,offset+499);if(error||!Array.isArray(data)){console.warn('Supabase state read failed',error);return;}rows.push(...data);if(data.length<500)break;}
+  state=stateFromRows(rows);saveLocalSnapshot();renderCurrent();
 }
 // Public-page refresh: realtime remains the primary source; a pull or button reads a fresh snapshot.
 const PUBLIC_REFRESH_SCREENS=new Set(['top','participant','participant-flow']);
@@ -415,6 +420,7 @@ function canPublicRefresh(){return PUBLIC_REFRESH_SCREENS.has(currentScreen)&&!c
 function updatePublicRefreshAvailability(){document.documentElement.classList.toggle('public-refresh-enabled',canPublicRefresh());}
 async function fetchPublicSnapshot(){
   if(!canPublicRefresh())return 'cancelled';
+  if(PRACTICE_MODE){if(practiceClient&&practiceConnected)return await readPracticeRoom()?'ok':'error';state=loadLocalState();renderCurrent();return 'local';}
   if(!supabaseMode||!supabaseReady||!sb){
     if(window.EKIDEN_SUPABASE_CONFIG?.url&&window.EKIDEN_SUPABASE_CONFIG?.publishableKey)return 'error';
     state=loadLocalState();renderCurrent();return 'local';
@@ -511,7 +517,102 @@ async function supabaseRoleLogin(role,identifier,passcode){
   if(error||!data?.ok)return false;
   currentSession={role,id:data.identifier||identifier||role};await refreshRemoteState();if(role==='admin')await loadPrivateTeamCodes();return true;
 }
+function practiceSeedState(){
+  const f=freshState();f.meta.eventId='practice-'+PRACTICE_ROOM;f.meta.notice='練習用のお知らせです。本番の記録には反映されません。';
+  f.settings.eventName='【練習】大豊学園駅伝大会';f.settings.contact='練習用事務局';f.settings.production.codesConfirmed=true;
+  for(let i=1;i<=12;i++){
+    const no=String(i),letter=String.fromCharCode(64+i),name='練習'+letter+'チーム',members=Array.from({length:5},(_,j)=>({id:'practice-'+i+'-'+(j+1),name:'練習'+letter+'選手'+(j+1),sex:j%2?'女':'男',ageGroup:'小学高学年（5・6年）'}));
+    f.teams[no]={teamNo:no,teamName:name,provisionalName:name,accessCode:String(1000+i),source:'lottery',isDemo:true,members,setupStatus:'approved',runners:Array.from({length:15},(_,j)=>({...members[j%5],participantId:members[j%5].id,leg:j+1}))};
+    members.forEach(m=>{f.participants[m.id]={...m,teamNo:no,absent:false,isDemo:true};});
+  }
+  return f;
+}
+function modeAppUrl(screen='',room=PRACTICE_MODE?PRACTICE_ROOM:''){
+  const u=new URL(location.href);u.search='';u.hash='';if(room)u.searchParams.set('practice',room);if(screen)u.searchParams.set('screen',screen);return u;
+}
+function launchPractice(){window.open(modeAppUrl('',crypto.randomUUID()).href,'_blank','noopener');}
+function enqueuePracticeWrite(path,value,remove=false){
+  if(!PRACTICE_MODE)return;
+  const eventId=currentEventId();
+  if(path==='@reset')state=normalizeState(structuredClone(value));else if(remove)removeByPath(state,path);else setByPath(state,path,value);
+  pendingQueue.push({id:makeId('pq'),eventId,path,value:structuredClone(value??null),remove});
+  saveQueue();saveLocalSnapshot();renderCurrent();void flushPracticeQueue();
+}
+function applyPracticeSnapshot(data){
+  if(!PRACTICE_MODE||!data?.state||!Number.isFinite(Number(data.revision))||Number(data.revision)<practiceRevision)return;
+  const previousEvent=currentEventId();practiceRevision=Number(data.revision);state=normalizeState(mergePending(data.state));saveLocalSnapshot();if(previousEvent!==currentEventId()&&currentSession){currentSession=null;currentOperator=null;currentTeamNo=null;clearInterval(heartbeatTimer);go('top');toast('練習がリセットされました。再ログインしてください');}else renderCurrent();
+}
+async function flushPracticeQueue(){
+  if(!PRACTICE_MODE||!practiceClient||!practiceConnected||practiceFlushing)return;
+  practiceFlushing=true;
+  try{
+    while(pendingQueue.length){
+      const op=pendingQueue[0];
+      const {data,error}=await practiceClient.rpc('ekiden_practice_write_v116',{p_room_id:PRACTICE_ROOM,p_operation_id:op.id,p_event_id:op.eventId||currentEventId(),p_path:op.path,p_value:op.value??null,p_remove:!!op.remove});
+      if(error||!data?.state)throw error||new Error('練習同期エラー');
+      pendingQueue=pendingQueue.filter(x=>x.id!==op.id);saveQueue();applyPracticeSnapshot(data);if(data.stale)toast('リセット前の練習操作は送信されませんでした');
+    }
+  }catch(err){practiceConnected=false;console.warn('Practice write pending',err);}
+  finally{practiceFlushing=false;renderSyncStatus();}
+}
+async function readPracticeRoom(){
+  if(!PRACTICE_MODE||!practiceClient||practiceReading||practiceFlushing)return false;
+  practiceReading=true;
+  try{
+    const {data,error}=await practiceClient.rpc('ekiden_practice_read_v116',{p_room_id:PRACTICE_ROOM,p_revision:practiceRevision});
+    if(error||!data)throw error||new Error('練習データを取得できません');
+    practiceConnected=true;applyPracticeSnapshot(data);void flushPracticeQueue();return true;
+  }catch(err){practiceConnected=false;console.warn('Practice read unavailable',err);return false;}
+  finally{practiceReading=false;renderSyncStatus();}
+}
+async function initPracticeRoom(){
+  if(!PRACTICE_MODE||practiceConnecting)return;
+  const config=window.EKIDEN_SUPABASE_CONFIG;
+  if(!config?.url||!config?.publishableKey||!window.supabase){renderSyncStatus();return;}
+  practiceConnecting=true;
+  try{
+    if(!practiceClient){
+      practiceClient=window.supabase.createClient(config.url,config.publishableKey,{auth:{persistSession:false,autoRefreshToken:true,detectSessionInUrl:false,storageKey:'school-events-ekiden-practice-auth-'+PRACTICE_ROOM}});
+      const {error}=await practiceClient.auth.signInAnonymously();if(error){practiceClient=null;throw error;}
+    }
+    const {data,error}=await practiceClient.rpc('ekiden_practice_open_v116',{p_room_id:PRACTICE_ROOM,p_initial:practiceSeedState()});
+    if(error||!data?.state)throw error||new Error('練習ルームがありません');
+    practiceConnected=true;applyPracticeSnapshot(data);void flushPracticeQueue();
+  }catch(err){practiceConnected=false;console.warn('Practice connection unavailable',err);}
+  finally{practiceConnecting=false;renderSyncStatus();}
+  if(!practicePollTimer)practicePollTimer=setInterval(()=>{if(document.hidden)return;if(practiceConnected||practiceClient&&practiceRevision>=0)void readPracticeRoom();else void initPracticeRoom();},3000);
+}
+function startPracticeRace(){
+  if(!PRACTICE_MODE||state.meta.raceStatus!=='before')return;
+  queueWrite('meta',{...state.meta,raceStatus:'running',startAt:syncedNow(),finishAt:null});toast('練習レースを開始しました');
+}
+function resetPracticeRoom(){
+  if(!PRACTICE_MODE||!confirm('この練習ルームのチーム・記録をリセットします。同じ練習URLを開いているスタッフにも反映されます。本番には影響しません。'))return;
+  const seed=practiceSeedState();seed.meta.eventId+='-'+cryptoRandom(8);enqueuePracticeWrite('@reset',seed);currentSession=null;currentOperator=null;currentTeamNo=null;clearInterval(heartbeatTimer);go('top');toast('練習データをリセットしました');
+}
+function renderPracticeUi(){
+  if(!PRACTICE_MODE)return;
+  const status=document.getElementById('practiceRaceStatus');if(status)status.textContent=statusLabel();
+  const start=document.getElementById('practiceStartBtn');if(start)start.disabled=state.meta.raceStatus!=='before';
+  const finish=document.getElementById('practiceFinishBtn');if(finish)finish.disabled=state.meta.raceStatus!=='running';
+}
+function initPracticeUi(){
+  document.documentElement.classList.toggle('practice-mode',PRACTICE_MODE);
+  document.querySelectorAll('[data-open-practice]').forEach(b=>b.addEventListener('click',launchPractice));
+  if(!PRACTICE_MODE)return;
+  document.title='【練習】駅伝大会運営システム';
+  const url=modeAppUrl().href,field=document.getElementById('practiceShareUrl');if(field)field.value=url;
+  const qr=document.getElementById('practiceRoomQr');if(qr&&window.QRCode)try{new window.QRCode(qr,{text:url,width:132,height:132});}catch(e){}
+  document.getElementById('practiceCopyBtn')?.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(url);toast('練習用URLをコピーしました');}catch(e){field?.select();toast('URLを選択しました。コピーしてください');}});
+  document.getElementById('practiceExitBtn')?.addEventListener('click',()=>location.assign(modeAppUrl('','').href));
+  document.getElementById('practiceStartBtn')?.addEventListener('click',startPracticeRace);
+  document.getElementById('practiceFinishBtn')?.addEventListener('click',()=>{if(PRACTICE_MODE&&state.meta.raceStatus==='running')queueWrite('meta',{...state.meta,raceStatus:'finished',finishAt:syncedNow()});});
+  document.getElementById('practiceResetBtn')?.addEventListener('click',resetPracticeRoom);
+  renderPracticeUi();
+}
+
 async function initSupabase(){
+  if(PRACTICE_MODE){await initPracticeRoom();return;}
   const config=window.EKIDEN_SUPABASE_CONFIG;
   if(!config?.url||!config?.publishableKey||!window.supabase){supabaseMode=false;supabaseReady=false;renderSyncStatus();return;}
   supabaseMode=true;
@@ -535,6 +636,7 @@ async function initSupabase(){
 
 function renderSyncStatus(){
   const badge=document.getElementById('syncBadge'),cb=document.getElementById('connectionBadge'),cd=document.getElementById('connectionDetail'),pc=document.getElementById('pendingCount'),so=document.getElementById('serverOffsetLabel');
+  if(PRACTICE_MODE){const label=practiceConnected?'練習・共有同期中':'練習・端末内のみ';if(badge)badge.textContent=label;if(cb){cb.textContent=practiceConnected?'練習 ONLINE':'練習 LOCAL';cb.className='mini-badge '+(practiceConnected?'online':'warning');}if(cd)cd.textContent=practiceConnected?'同じ練習用URLの端末だけで共有。本番とは完全に別です。':'練習データのみ端末に保存中。共有するには追加SQLと通信を確認してください。';if(pc)pc.textContent=String(pendingQueue.length);if(so)so.textContent='0 ms';const info=document.getElementById('practiceSyncText');if(info)info.textContent=label;const cs=document.getElementById('clockStatus');if(cs)cs.textContent='練習用の端末時刻';return;}
   if(badge)badge.textContent=supabaseMode?(supabaseConnected?'Supabase同期中':'Supabase待機中'):'ローカルモード';
   if(cb){cb.textContent=supabaseMode?(supabaseConnected?'ONLINE':'OFFLINE'):'LOCAL';cb.className='mini-badge '+(supabaseConnected?'online':'');}
   if(cd)cd.textContent=supabaseMode?(supabaseConnected?'複数端末でSupabaseリアルタイム同期しています。':'通信復旧後に未送信データを再送します。'):'同一ブラウザ内のみ。Supabase設定後に複数端末同期します。';
@@ -560,7 +662,7 @@ function go(name){
 }
 function renderCurrent(){
   renderSyncStatus();
-  renderTopStatus();
+  renderTopStatus();renderPracticeUi();
   if(currentScreen==='timer-login')renderTeamLoginOptions();
   if(currentScreen==='entry')renderEntry();
   if(currentScreen==='funrun-entry')renderFunRunEntry();
@@ -617,10 +719,11 @@ document.getElementById('teamEnterBtn').addEventListener('click',async()=>{
 async function claimLock(kind,id){
   const path=`locks/${kind}/${id}`;const now=syncedNow();const val={deviceId:DEVICE_ID,lastSeen:now};
   if(supabaseMode&&supabaseReady){const {data,error}=await sb.rpc('ekiden_claim_lock',{p_kind:kind,p_identifier:String(id),p_device_id:DEVICE_ID});if(error){console.warn(error);return false;}return !!data;}
-  const cur=state.locks?.[kind]?.[id];if(cur&&cur.deviceId!==DEVICE_ID&&now-cur.lastSeen<LOCK_STALE_MS)return false;localApply(path,val);return true;
+  const cur=state.locks?.[kind]?.[id];if(cur&&cur.deviceId!==DEVICE_ID&&now-cur.lastSeen<LOCK_STALE_MS)return false;if(PRACTICE_MODE)queueWrite(path,val);else localApply(path,val);return true;
 }
 function startHeartbeat(){clearInterval(heartbeatTimer);heartbeatTimer=setInterval(async()=>{if(!currentSession||!['operator','team'].includes(currentSession.role))return;const kind=currentSession.role==='operator'?'operators':'teams';if(supabaseMode&&supabaseReady)await sb.rpc('ekiden_claim_lock',{p_kind:kind,p_identifier:String(currentSession.id),p_device_id:DEVICE_ID});else queueWrite(`locks/${kind}/${currentSession.id}`,{deviceId:DEVICE_ID,lastSeen:syncedNow()});},HEARTBEAT_MS);}
 async function releaseCurrentLock(){
+  recordRankDraft=null;legacyCleanupReview=null;const cleanupList=document.getElementById('legacyCleanupList');if(cleanupList)cleanupList.innerHTML='';const cleanupSummary=document.getElementById('legacyCleanupSummary');if(cleanupSummary)cleanupSummary.textContent='';const cleanupBtn=document.getElementById('executeLegacyCleanupBtn');if(cleanupBtn)cleanupBtn.disabled=true;
   hideRoleCodes();
   clearInterval(heartbeatTimer);heartbeatTimer=null;
   if(currentSession&&['operator','team'].includes(currentSession.role)){const kind=currentSession.role==='operator'?'operators':'teams';if(supabaseMode&&supabaseReady)await sb.rpc('ekiden_release_lock',{p_kind:kind,p_identifier:String(currentSession.id),p_device_id:DEVICE_ID});else {const path=`locks/${kind}/${currentSession.id}`;const cur=kind==='operators'?state.locks.operators?.[currentSession.id]:state.locks.teams?.[currentSession.id];if(cur?.deviceId===DEVICE_ID)queueWrite(path,null,true);}}
@@ -729,6 +832,7 @@ function renderAwardsAdmin(){
 const CERT_BUCKET='ekiden-assets';
 const CERT_DEFAULTS={
   organizerName:'',issuerName:'大会実行委員長',sealMode:'text',sealText:'大豊学園',sealImagePath:'',
+  recordRanks:{overall:false,gender:false,category:false},
   templates:{teamAward:'',teamRecordAward:'',individualAward:'',recordCertificate:'',funRunAward:''}
 };
 const CERT_TEMPLATE_FILES={teamAward:'assets/templates/team-award.png',teamRecordAward:'assets/templates/team-record-award.png',individualAward:'assets/templates/individual-award.png',recordCertificate:'assets/templates/record-certificate.png',funRunAward:'assets/templates/funrun-award.png'};
@@ -736,18 +840,56 @@ const CERT_TEMPLATE_NAMES={teamAward:'team_award_template.png',teamRecordAward:'
 let certificateResolvedUrls={teamAward:'',teamRecordAward:'',individualAward:'',recordCertificate:'',funRunAward:'',seal:''};
 function certificateConfig(){
   const raw=state.settings?.certificate||{};
-  return {...CERT_DEFAULTS,...raw,templates:{...CERT_DEFAULTS.templates,...(raw.templates||{})}};
+  return {...CERT_DEFAULTS,...raw,recordRanks:normalizeRecordRankVisibility(raw.recordRanks),templates:{...CERT_DEFAULTS.templates,...(raw.templates||{})}};
 }
 function absoluteAppUrl(path){try{return new URL(path,location.href).href;}catch{return path;}}
 function certificateTemplateUrl(kind){const cfg=certificateConfig();return (cfg.templates?.[kind]&&certificateResolvedUrls[kind])||absoluteAppUrl(CERT_TEMPLATE_FILES[kind]||CERT_TEMPLATE_FILES.recordCertificate);}
 function saveCertificateConfig(patch){
-  const cur=certificateConfig(),next={...cur,...patch,templates:{...cur.templates,...(patch.templates||{})}};
+  const cur=certificateConfig(),next={...cur,...patch,recordRanks:normalizeRecordRankVisibility({...cur.recordRanks,...(patch.recordRanks||{})}),templates:{...cur.templates,...(patch.templates||{})}};
   queueWrite('settings',{...(state.settings||{}),certificate:next});
+}
+const RECORD_RANK_FIELDS=[
+  {key:'overall',value:'legRank',label:'区間順位',short:'総合'},
+  {key:'gender',value:'genderRank',label:'男女別順位',short:'男女'},
+  {key:'category',value:'categoryRank',label:'カテゴリー別順位',short:'区分'}
+];
+function normalizeRecordRankVisibility(raw){
+  return {overall:raw?.overall===true,gender:raw?.gender===true,category:raw?.category===true};
+}
+let recordRankDraft=null;
+function currentRecordRankDraft(){
+  if(recordRankDraft?.eventId!==currentEventId())recordRankDraft=null;
+  return recordRankDraft;
+}
+function renderRecordRankSettings(){
+  const draft=currentRecordRankDraft(),values=draft?.values||certificateConfig().recordRanks;
+  RECORD_RANK_FIELDS.forEach(f=>{const e=document.getElementById(`recordRank-${f.key}`);if(e)e.checked=values[f.key];});
+  const save=document.getElementById('saveRecordRankSettingsBtn');if(save)save.disabled=!draft;
+  const status=document.getElementById('recordRankSettingsStatus');if(status)status.textContent=draft?'未保存の変更があります':'保存済みの設定で発行されます';
+}
+function editRecordRankSettings(){
+  if(currentSession?.role!=='admin')return;
+  const values=Object.fromEntries(RECORD_RANK_FIELDS.map(f=>[f.key,document.getElementById(`recordRank-${f.key}`)?.checked===true]));
+  const saved=certificateConfig().recordRanks;
+  recordRankDraft=RECORD_RANK_FIELDS.some(f=>values[f.key]!==saved[f.key])?{eventId:currentEventId(),values}:null;
+  renderRecordRankSettings();
+}
+function saveRecordRankSettings(){
+  if(currentSession?.role!=='admin')return;
+  const draft=currentRecordRankDraft();if(!draft)return;
+  recordRankDraft=null;
+  saveCertificateConfig({recordRanks:draft.values});
+  renderRecordRankSettings();toast('個人記録証の順位表示設定を保存しました');
+}
+function confirmSavedRecordRanks(){
+  if(!currentRecordRankDraft())return true;
+  toast('個人記録証の順位表示設定を保存してから発行してください');return false;
 }
 function renderCertificateSettings(){
   const cfg=certificateConfig();
   const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v??'';};
   set('certificateOrganizerName',cfg.organizerName);set('certificateIssuerName',cfg.issuerName);set('certificateSealMode',cfg.sealMode||'text');set('certificateSealText',cfg.sealText||'');
+  renderRecordRankSettings();
   ['teamAward','teamRecordAward','individualAward','recordCertificate','funRunAward'].forEach(kind=>{
     const img=document.getElementById(`${kind}TemplatePreview`),st=document.getElementById(`${kind}TemplateStatus`);if(img)img.src=certificateTemplateUrl(kind);if(st)st.textContent=cfg.templates?.[kind]?'アップロード済みテンプレート':'標準テンプレート';
   });
@@ -782,7 +924,7 @@ function certificateGuideZones(kind){
  const recipient=[33,90,144,22,'チーム名・敬称（下線を含む）'];
  if(kind==='teamAward'||kind==='teamRecordAward')return [title,[24,65,162,15,'順位・完走記録'],recipient,[27,123,156,17,'総合記録'],[28,149,154,48,'表彰本文（大会名を含む）'],...foot];
  if(kind==='individualAward')return [title,[24,65,162,18,'個人賞カテゴリー'],[33,90,144,22,'選手氏名・敬称（下線を含む）'],[27,112,156,10,'チーム名・区間'],[27,123,156,17,'記録'],[28,149,154,48,'表彰本文（大会名を含む）'],...foot];
- if(kind==='recordCertificate')return [[24,44,162,21,'タイトル（記録証）'],[27,71,156,12,'チーム名'],[33,86,144,24,'選手氏名・敬称'],[32,116,146,66,'全出走区間の記録表（区間・距離・記録・順位）'],[28,205,154,27,'本文（大会名を含む）'],[30,234,150,11,'日付'],[40,246,144,26,'主催者・発行者・印（右側）']];
+ if(kind==='recordCertificate')return [[24,44,162,21,'タイトル（記録証）'],[27,71,156,12,'チーム名'],[33,86,144,24,'選手氏名・敬称'],[32,116,146,66,'全出走区間の記録表（区間・距離・タイム・選択した順位）'],[28,205,154,27,'本文（大会名を含む）'],[30,234,150,11,'日付'],[40,246,144,26,'主催者・発行者・印（右側）']];
  if(kind==='funRunAward')return [[36,23,138,9,'英字見出し'],[24,33,162,23,'タイトル（がんばったで賞等）'],[27,66,156,15,'ファンラン名'],[32,89,146,24,'参加者氏名・敬称（下線を含む）'],[26,127,158,50,'本文'],[28,229,154,13,'日付'],[32,243,156,26,'主催者・発行者・印（右側）']];
  return [];
 }
@@ -839,19 +981,23 @@ function certificateCommonFoot(cfg){
   return `<div class="cert-date">${esc(certificateDateText())}</div><div class="cert-issuer"><span>${esc(org)}</span><strong>${esc(issuer)}</strong>${certificateSealHtml(cfg)}</div>`;
 }
 // Keep all of a runner's leg records inside the existing A4/Canva guide area.
-function recordCertificateTableHtml(data){
-  const records=Array.isArray(data.records)&&data.records.length?data.records:[data];
+function recordCertificateTableHtml(data,visibility=certificateConfig().recordRanks){
+  const records=Array.isArray(data.records)&&data.records.length?data.records:[data],flags=normalizeRecordRankVisibility(visibility);
+  const ranks=RECORD_RANK_FIELDS.filter(f=>flags[f.key]&&records.some(r=>r[f.value]&&r[f.value]!=='—'));
   if(records.length===1){
-    const r=records[0];
-    return `<div class="record-table"><div><span>出場区間</span><strong>${esc(r.legLabel||'第1区間')}</strong></div><div><span>区間距離</span><strong>${esc(r.distance||'未設定')}</strong></div><div><span>記録</span><strong>${esc(r.lap||'--:--:--')}</strong></div><div><span>区間順位</span><strong>${esc(r.legRank||'—')}</strong></div></div>`;
+    const r=records[0],fields=[['出場区間',r.legLabel||'第1区間'],['区間距離',r.distance||'未設定'],['記録',r.lap||'--:--:--'],...ranks.map(f=>[f.label,r[f.value]])];
+    const rowHeight=Math.min(15,62/fields.length);
+    return `<div class="record-table" style="--record-single-row:${rowHeight.toFixed(3)}mm">${fields.map(([label,value])=>`<div><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join('')}</div>`;
   }
   const split=records.length>12,mid=split?Math.ceil(records.length/2):records.length;
   const columns=split?[records.slice(0,mid),records.slice(mid)]:[records];
-  const rowHeight=Math.min(10,62/(mid+1));
-  const fontSize=Math.min(split?3.2:4.2,rowHeight*.71);
+  const legend=ranks.length?`<div class="record-rank-legend">順位：${ranks.map(f=>esc(f.key==='overall'?'総合＝区間順位':f.key==='gender'?'男女＝男女別順位':'区分＝年代×性別')).join('　')}</div>`:'';
+  const rowHeight=Math.min(10,(legend?57:62)/(mid+1));
+  const fontSize=Math.min(split?(ranks.length===3?2.75:ranks.length===2?3.0:3.2):4.2,rowHeight*.71);
   const multipleTeams=new Set(records.map(r=>String(r.teamNo??''))).size>1;
-  const table=rows=>`<table class="record-leg-list"><colgroup><col style="width:26%"><col style="width:23%"><col style="width:34%"><col style="width:17%"></colgroup><thead><tr><th scope="col">${multipleTeams?'区間・組':'出場区間'}</th><th scope="col">距離</th><th scope="col">記録</th><th scope="col">順位</th></tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${esc(r.leg!=null?`第${r.leg}区間`:r.legLabel||'—')}${multipleTeams?`<small>（${esc(r.teamNo)}）</small>`:''}</th><td>${esc(r.distance||'未設定')}</td><td><strong>${esc(r.lap||'--:--:--')}</strong></td><td>${esc(r.legRank||'—')}</td></tr>`).join('')}</tbody></table>`;
-  return `<div class="record-multi-region${split?' two-columns':''}" style="--record-row-height:${rowHeight.toFixed(3)}mm;--record-font:${fontSize.toFixed(3)}mm">${columns.map(table).join('')}</div>`;
+  const weights=[18,20,28,...ranks.map(()=>12)],weightSum=weights.reduce((a,b)=>a+b,0);
+  const table=rows=>`<table class="record-leg-list"><colgroup>${weights.map(w=>`<col style="width:${(w/weightSum*100).toFixed(4)}%">`).join('')}</colgroup><thead><tr><th scope="col">${multipleTeams?'区間・組':'区間'}</th><th scope="col">距離</th><th scope="col">記録</th>${ranks.map(f=>`<th scope="col" title="${esc(f.label)}">${esc(f.short)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${esc(r.leg!=null?`第${r.leg}区間`:r.legLabel||'—')}${multipleTeams?`<small>（${esc(r.teamNo)}）</small>`:''}</th><td>${esc(r.distance||'未設定')}</td><td><strong>${esc(r.lap||'--:--:--')}</strong></td>${ranks.map(f=>`<td>${esc(r[f.value]||'—')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  return `<div class="record-multi-region${split?' two-columns':''}" style="--record-row-height:${rowHeight.toFixed(3)}mm;--record-font:${fontSize.toFixed(3)}mm">${legend}<div class="record-tables">${columns.map(table).join('')}</div></div>`;
 }
 function certificatePageHtml(kind,data){
   const cfg=certificateConfig(),eventName=state.settings?.eventName||'駅伝大会',bg=certificateTemplateUrl(kind);
@@ -863,14 +1009,16 @@ function certificatePageHtml(kind,data){
     if(!custom)return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content funrun-award funrun-standard"><div class="cert-recipient">${esc(data.name||'さんかしゃ')} <small>さん</small></div>${certificateCommonFoot(cfg)}</div></section>`;
     return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content funrun-award"><div class="funrun-kicker">FUN RUN CERTIFICATE</div><div class="cert-title">${esc(state.settings?.funRunCertificateTitle||'がんばったで賞')}</div><div class="cert-team">${esc(state.settings?.funRunTitle||'ファンラン')}</div><div class="cert-recipient">${esc(data.name||'さんかしゃ')} <small>さん</small></div><div class="cert-body">げんきいっぱい はしって<br>さいごまで よく がんばりました<br>すてきな ちょうせんを ここに たたえます</div>${certificateCommonFoot(cfg)}</div></section>`;
   }
-  return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content record-certificate"><div class="cert-title">記録証</div><div class="cert-team">${esc(data.teamName||'チーム名')}</div><div class="cert-recipient">${esc(data.name||'選手名')} <small>殿</small></div>${recordCertificateTableHtml(data)}<div class="cert-body compact">あなたの「${esc(eventName)}」における記録を<br>ここに証します</div>${certificateCommonFoot(cfg)}</div></section>`;
+  return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content record-certificate"><div class="cert-title">記録証</div><div class="cert-team">${esc(data.teamName||'チーム名')}</div><div class="cert-recipient">${esc(data.name||'選手名')} <small>殿</small></div>${recordCertificateTableHtml(data,cfg.recordRanks)}<div class="cert-body compact">あなたの「${esc(eventName)}」における記録を<br>ここに証します</div>${certificateCommonFoot(cfg)}</div></section>`;
 }
 function certificatePrintStyles(){return `
-@page{size:A4 portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#e7edf3;font-family:"Yu Mincho","Hiragino Mincho ProN","Noto Serif JP",serif;color:#172b3c;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{position:sticky;top:0;z-index:5;padding:10px;background:#102b47;color:#fff;text-align:center;font-family:sans-serif}.toolbar button{border:0;border-radius:8px;padding:9px 18px;font-weight:800;cursor:pointer}.cert-page{width:210mm;height:297mm;position:relative;margin:12px auto;background:#fff;overflow:hidden;page-break-after:always;box-shadow:0 8px 28px #0002}.cert-page:last-child{page-break-after:auto}.cert-bg{position:absolute;inset:0;width:210mm;height:297mm;object-fit:fill}.cert-content{position:absolute;inset:0;text-align:center}.cert-title{position:absolute;top:40mm;left:24mm;right:24mm;height:17mm;display:flex;align-items:center;justify-content:center;font-size:13.5mm;font-weight:700;line-height:1;letter-spacing:.13em;color:#1e3550}.cert-subtitle{position:absolute;top:67mm;left:25mm;right:25mm;font-size:8mm;font-weight:700;color:#9b752d}.cert-recipient{position:absolute;top:92mm;left:35mm;right:35mm;min-height:16mm;display:flex;align-items:center;justify-content:center;font-size:9.2mm;font-weight:700;border-bottom:.3mm solid #788795;padding-bottom:1.8mm}.cert-recipient small{font-size:4.5mm;font-weight:500;margin-left:2mm}.cert-detail{position:absolute;top:113mm;left:28mm;right:28mm;font-size:4.6mm}.cert-record{position:absolute;top:125mm;left:28mm;right:28mm;font-size:6.8mm;font-weight:700;color:#183d63}.cert-body{position:absolute;top:151mm;left:30mm;right:30mm;font-size:5.8mm;line-height:2.0}.team-award .cert-body,.individual-award .cert-body{font-size:6.7mm;line-height:2.1}.cert-body.compact{top:205mm;font-size:5.9mm}.cert-date{position:absolute;top:232mm;left:30mm;right:30mm;font-size:4.2mm}.cert-issuer{position:absolute;top:243mm;left:42mm;right:28mm;min-height:22mm;font-size:4.6mm;display:flex;align-items:center;justify-content:flex-end;gap:4mm}.cert-issuer span{font-size:4mm}.cert-issuer strong{font-size:4.8mm}.cert-seal-image{width:18mm;height:18mm;object-fit:contain}.cert-seal-text{--seal-cols:2;--seal-rows:2;position:relative;width:18mm;height:18mm;border:.9mm solid #a91f25;color:#a91f25;display:grid;place-items:center;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:4.1mm;font-weight:900;line-height:1;background:rgba(255,255,255,.18);box-shadow:inset 0 0 0 .4mm #a91f25;padding:1.6mm}.cert-seal-text:after{content:"";position:absolute;inset:.75mm;border:.25mm solid rgba(169,31,37,.8);pointer-events:none}.seal-glyph-grid{width:100%;height:100%;display:grid;grid-template-columns:repeat(var(--seal-cols),1fr);grid-template-rows:repeat(var(--seal-rows),1fr);align-items:center;justify-items:center}.seal-glyph-grid i{font-style:normal;line-height:1}.cert-team{position:absolute;top:74mm;left:28mm;right:28mm;font-size:5.2mm}.record-certificate{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#163d62}.record-certificate .cert-title{top:46mm;height:17mm;font-size:13mm;letter-spacing:.11em;color:#173f65}.record-certificate .cert-team{top:73mm;font-size:5.4mm;font-weight:800;color:#3d6f99}.record-certificate .cert-recipient{top:88mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;color:#152f49;font-size:8.8mm;border-bottom:none;padding-bottom:0}.record-table{position:absolute;top:118mm;left:34mm;right:34mm;font-size:4.5mm;text-align:left;border:.32mm solid #a9cbea;border-radius:4mm;overflow:hidden;background:rgba(255,255,255,.82)}.record-table>div{display:grid;grid-template-columns:1fr 1.35fr;gap:7mm;padding:3.1mm 4mm;min-height:15mm;align-items:center}.record-table>div+div{border-top:.22mm solid #c7dceb}.record-table strong{text-align:right;font-size:5mm;color:#113e68}/* Multiple legs: one row per recorded leg. Up to 30 legs fit in the same guide region. */
-.record-multi-region{position:absolute;top:118mm;left:34mm;right:34mm;height:64mm;display:flex;align-items:center;justify-content:center;gap:3mm;font-size:var(--record-font);line-height:1.06;font-variant-numeric:tabular-nums}
+@page{size:A4 portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#e7edf3;font-family:"Yu Mincho","Hiragino Mincho ProN","Noto Serif JP",serif;color:#172b3c;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{position:sticky;top:0;z-index:5;padding:10px;background:#102b47;color:#fff;text-align:center;font-family:sans-serif}.toolbar button{border:0;border-radius:8px;padding:9px 18px;font-weight:800;cursor:pointer}.cert-page{width:210mm;height:297mm;position:relative;margin:12px auto;background:#fff;overflow:hidden;page-break-after:always;box-shadow:0 8px 28px #0002}.cert-page:last-child{page-break-after:auto}.cert-bg{position:absolute;inset:0;width:210mm;height:297mm;object-fit:fill}.cert-content{position:absolute;inset:0;text-align:center}.cert-title{position:absolute;top:40mm;left:24mm;right:24mm;height:17mm;display:flex;align-items:center;justify-content:center;font-size:13.5mm;font-weight:700;line-height:1;letter-spacing:.13em;color:#1e3550}.cert-subtitle{position:absolute;top:67mm;left:25mm;right:25mm;font-size:8mm;font-weight:700;color:#9b752d}.cert-recipient{position:absolute;top:92mm;left:35mm;right:35mm;min-height:16mm;display:flex;align-items:center;justify-content:center;font-size:9.2mm;font-weight:700;border-bottom:.3mm solid #788795;padding-bottom:1.8mm}.cert-recipient small{font-size:4.5mm;font-weight:500;margin-left:2mm}.cert-detail{position:absolute;top:113mm;left:28mm;right:28mm;font-size:4.6mm}.cert-record{position:absolute;top:125mm;left:28mm;right:28mm;font-size:6.8mm;font-weight:700;color:#183d63}.cert-body{position:absolute;top:151mm;left:30mm;right:30mm;font-size:5.8mm;line-height:2.0}.team-award .cert-body,.individual-award .cert-body{font-size:6.7mm;line-height:2.1}.cert-body.compact{top:205mm;font-size:5.9mm}.cert-date{position:absolute;top:232mm;left:30mm;right:30mm;font-size:4.2mm}.cert-issuer{position:absolute;top:243mm;left:42mm;right:28mm;min-height:22mm;font-size:4.6mm;display:flex;align-items:center;justify-content:flex-end;gap:4mm}.cert-issuer span{font-size:4mm}.cert-issuer strong{font-size:4.8mm}.cert-seal-image{width:18mm;height:18mm;object-fit:contain}.cert-seal-text{--seal-cols:2;--seal-rows:2;position:relative;width:18mm;height:18mm;border:.9mm solid #a91f25;color:#a91f25;display:grid;place-items:center;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:4.1mm;font-weight:900;line-height:1;background:rgba(255,255,255,.18);box-shadow:inset 0 0 0 .4mm #a91f25;padding:1.6mm}.cert-seal-text:after{content:"";position:absolute;inset:.75mm;border:.25mm solid rgba(169,31,37,.8);pointer-events:none}.seal-glyph-grid{width:100%;height:100%;display:grid;grid-template-columns:repeat(var(--seal-cols),1fr);grid-template-rows:repeat(var(--seal-rows),1fr);align-items:center;justify-items:center}.seal-glyph-grid i{font-style:normal;line-height:1}.cert-team{position:absolute;top:74mm;left:28mm;right:28mm;font-size:5.2mm}.record-certificate{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#163d62}.record-certificate .cert-title{top:46mm;height:17mm;font-size:13mm;letter-spacing:.11em;color:#173f65}.record-certificate .cert-team{top:73mm;font-size:5.4mm;font-weight:800;color:#3d6f99}.record-certificate .cert-recipient{top:88mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;color:#152f49;font-size:8.8mm;border-bottom:none;padding-bottom:0}.record-table{position:absolute;top:118mm;left:34mm;right:34mm;font-size:4.5mm;text-align:left;border:.32mm solid #a9cbea;border-radius:4mm;overflow:hidden;background:rgba(255,255,255,.82)}.record-table>div{display:grid;grid-template-columns:1fr 1.35fr;gap:7mm;padding:1.2mm 4mm;min-height:var(--record-single-row,15mm);align-items:center}.record-table>div+div{border-top:.22mm solid #c7dceb}.record-table strong{text-align:right;font-size:5mm;color:#113e68}/* Multiple legs: one row per recorded leg. Up to 30 legs fit in the same guide region. */
+.record-multi-region{position:absolute;top:118mm;left:34mm;right:34mm;height:64mm;display:flex;flex-direction:column;justify-content:center;gap:.7mm;font-size:var(--record-font);line-height:1.06;font-variant-numeric:tabular-nums}
+.record-rank-legend{font-size:2.8mm;line-height:1.2;text-align:center;font-weight:600;white-space:nowrap}
+.record-tables{display:flex;align-items:flex-start;justify-content:center;gap:3mm;width:100%;min-width:0}
 .record-leg-list{width:100%;table-layout:fixed;border-collapse:collapse;background:rgba(255,255,255,.88);border:.32mm solid #a9cbea}
 .record-multi-region.two-columns .record-leg-list{width:calc(50% - 1.5mm)}
-.record-multi-region.two-columns{align-items:flex-start;padding-top:1mm}
+.record-multi-region.two-columns{justify-content:flex-start;padding-top:1mm}
 .record-leg-list th,.record-leg-list td{height:var(--record-row-height);padding:.15mm .3mm;text-align:center;vertical-align:middle;border:.22mm solid #c7dceb;white-space:nowrap}
 .record-leg-list thead th{font-weight:700;background:#e8f3fb;color:#173f65}
 .record-leg-list tbody th{font-weight:600}
@@ -878,6 +1026,7 @@ function certificatePrintStyles(){return `
 .record-leg-list small{font-size:.75em;font-weight:400}
 .record-certificate .cert-body.compact{top:207mm}.record-certificate .cert-date{top:236mm}.record-certificate .cert-issuer{top:247mm}.funrun-kicker{position:absolute;top:25mm;left:38mm;right:38mm;font-family:Arial,sans-serif;font-size:3mm;font-weight:700;letter-spacing:.24em;color:#668f79}.funrun-award{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#38584a}.funrun-award .cert-title{top:35mm;height:19mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:15mm;color:#3e765e;letter-spacing:.035em}.funrun-award .cert-team{top:68mm;font-size:5.8mm;color:#7c6b3d;letter-spacing:.10em;font-weight:800}.funrun-award .cert-recipient{top:91mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:10.8mm;border-bottom:.35mm solid #9fb5a7;color:#284f3d}.funrun-award .cert-body{top:129mm;left:28mm;right:28mm;font-size:7.1mm;line-height:2.05;font-weight:600}.funrun-award .cert-date{top:231mm;font-size:5.2mm;font-weight:700}.funrun-award .cert-issuer{top:245mm;left:34mm;right:24mm;font-size:5.2mm}.funrun-award .cert-issuer span{font-size:4.8mm}.funrun-award .cert-issuer strong{font-size:5.6mm}.funrun-standard .cert-recipient{top:101mm;left:30mm;right:30mm;min-height:20mm;font-size:11.2mm;border-bottom:none;padding-bottom:0;color:#0f5a35;font-family:"Yu Mincho","Hiragino Mincho ProN",serif}.funrun-standard .cert-recipient small{font-size:5.5mm;color:#0f5a35}.funrun-standard .cert-date{top:216mm;font-size:5.8mm;font-weight:700;color:#0f5a35}.funrun-standard .cert-issuer{top:237mm;left:28mm;right:26mm;min-height:25mm;color:#0f5a35;gap:5mm}.funrun-standard .cert-issuer span{font-size:5.4mm;font-weight:700}.funrun-standard .cert-issuer strong{font-size:5.8mm;font-weight:800}.funrun-standard .cert-seal-image,.funrun-standard .cert-seal-text{width:19mm;height:19mm}@media print{body{background:#fff}.toolbar{display:none}.cert-page{margin:0;box-shadow:none}}`}
 function openCertificatePages(pages,title='証書プレビュー'){
+  if(PRACTICE_MODE){title='【練習】'+title;pages=pages.map(page=>page.replace('<section class="cert-page">','<section class="cert-page"><div style="position:absolute;z-index:9;right:12mm;top:12mm;border:2px solid #b45309;color:#b45309;padding:2mm;font:bold 14pt sans-serif">練習用・配布不可</div>'));}
   if(!pages.length){toast('出力できるデータがありません');return;}const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${certificatePrintStyles()}</style></head><body><div class="toolbar"><button onclick="window.print()">PDF・印刷</button>　${esc(title)}（${pages.length}枚）</div>${pages.join('')}</body></html>`);w.document.close();
 }
 function sampleCertificateData(kind){
@@ -885,7 +1034,7 @@ function sampleCertificateData(kind){
   if(kind==='teamAward')return {rank:1,teamName:'サンプルチーム',total:'01:12:34.56'};
   if(kind==='teamRecordAward')return {teamName:'サンプルチーム',total:'01:12:34.56'};
   if(kind==='individualAward')return {category:'中学生・男子 最速',name:'大豊 太郎',teamName:'サンプルチーム',legLabel:legLabel(1),lap:'00:08:24.00'};
-  return {name:'大豊 花子',teamName:'サンプルチーム',legLabel:legLabel(1),distance:legDistanceLabel(1)||'2.5km',lap:'00:09:12.00',legRank:'3位'};
+  return {name:'大豊 花子',teamName:'サンプルチーム',legLabel:legLabel(1),distance:legDistanceLabel(1)||'2.5km',lap:'00:09:12.00',legRank:'3位',genderRank:'2位',categoryRank:'1位'};
 }
 // Use a participant ID when present; legacy records can be linked to a unique
 // matching ID in their own team. Never merge distinct IDs or same names across teams.
@@ -901,25 +1050,40 @@ function certificateRunnerId(team,runner){
 function multiRecordCertificateSample(){
   const sample=sampleCertificateData('recordCertificate');
   const count=Math.min(3,getLegCount());
-  return {...sample,records:Array.from({length:count},(_,i)=>({leg:i+1,legLabel:legLabel(i+1),distance:legDistanceLabel(i+1)||'2.5km',lap:['00:09:12.00','00:10:28.40','00:08:56.20'][i],legRank:['3位','5位','2位'][i]}))};
+  return {...sample,records:Array.from({length:count},(_,i)=>({leg:i+1,legLabel:legLabel(i+1),distance:legDistanceLabel(i+1)||'2.5km',lap:['00:09:12.00','00:10:28.40','00:08:56.20'][i],legRank:['3位','5位','2位'][i],genderRank:['2位','3位','1位'][i],categoryRank:['1位','2位','1位'][i]}))};
 }
 async function previewCertificate(kind){
+  if(kind==='recordCertificate'&&!confirmSavedRecordRanks())return;
   await refreshCertificateAssetUrls();
+  if(kind==='recordCertificate'&&!confirmSavedRecordRanks())return;
   const samples=[sampleCertificateData(kind)];
   if(kind==='recordCertificate'&&getLegCount()>1)samples.push(multiRecordCertificateSample());
   openCertificatePages(samples.map(data=>certificatePageHtml(kind,data)),'証書サンプル');
 }
 function allRunnerCertificateRecords(){
-  const passes=computedPasses().slice().sort((a,b)=>naturalCompare(a.teamNo,b.teamNo)||a.leg-b.leg),byLeg={},groups=new Map();
-  const timed=passes.map(p=>({p,lap:lapTime(p)}));
-  timed.forEach(({p,lap})=>{if(lap==null)return;(byLeg[p.leg]??=[]).push({p,lap});});
-  const ranks={};Object.entries(byLeg).forEach(([leg,rows])=>{rows.sort((a,b)=>a.lap-b.lap);let last=null,rank=0;rows.forEach((x,i)=>{if(x.lap!==last)rank=i+1;last=x.lap;ranks[`${x.p.teamNo}:${x.p.leg}`]=rank;});});
-  timed.forEach(({p,lap})=>{
-    const runner=runnerFor(p.teamNo,p.leg)||{},name=certificateRunnerName(runner.name),id=certificateRunnerId(getTeam(p.teamNo),runner);
+  const passes=computedPasses().slice().sort((a,b)=>naturalCompare(a.teamNo,b.teamNo)||a.leg-b.leg),rankBuckets=new Map(),groups=new Map();
+  const timed=passes.map(p=>({p,lap:lapTime(p),runner:runnerFor(p.teamNo,p.leg)||{},legRank:'',genderRank:'',categoryRank:''}));
+  const addRank=(kind,key,row)=>{const bucketKey=JSON.stringify([kind,...key]);if(!rankBuckets.has(bucketKey))rankBuckets.set(bucketKey,{kind,rows:[]});rankBuckets.get(bucketKey).rows.push(row);};
+  timed.forEach(row=>{
+    const {p,lap,runner}=row;
+    if(!Number.isFinite(lap)||lap<=0)return;
+    addRank('legRank',[p.leg],row);
+    // Same eligibility rule as category awards: both sex and a valid age category required.
+    const sex=normalizeSex(runner.sex),age=normalizeAgeGroup(runner.ageGroup,runner.age);
+    if(!certificateRunnerName(runner.name)||!sex||!AGE_GROUPS.includes(age))return;
+    addRank('genderRank',[p.leg,sex],row);
+    addRank('categoryRank',[p.leg,sex,age],row);
+  });
+  rankBuckets.forEach(({kind,rows})=>{
+    rows.sort((a,b)=>a.lap-b.lap);let last=null,rank=0;
+    rows.forEach((row,i)=>{if(row.lap!==last)rank=i+1;last=row.lap;row[kind]=`${rank}位`;});
+  });
+  timed.forEach(({p,lap,runner,legRank,genderRank,categoryRank})=>{
+    const name=certificateRunnerName(runner.name),id=certificateRunnerId(getTeam(p.teamNo),runner);
     const key=JSON.stringify(id?['participant',id]:name?['legacy',String(p.teamNo),name]:['unregistered',String(p.teamNo),p.leg]);
     if(!groups.has(key))groups.set(key,{name:runner.name||'走者未登録',teamNames:new Map(),records:[]});
     const group=groups.get(key);group.teamNames.set(String(p.teamNo),p.teamName||`チーム${p.teamNo}`);
-    group.records.push({teamNo:String(p.teamNo),leg:p.leg,legLabel:legLabel(p.leg),distance:legDistanceLabel(p.leg)||'未設定',lap:lap==null?'--:--:--':fmtClock(lap),legRank:ranks[`${p.teamNo}:${p.leg}`]? `${ranks[`${p.teamNo}:${p.leg}`]}位`:'—'});
+    group.records.push({teamNo:String(p.teamNo),leg:p.leg,legLabel:legLabel(p.leg),distance:legDistanceLabel(p.leg)||'未設定',lap:Number.isFinite(lap)&&lap>0?fmtClock(lap):'--:--:--',legRank,genderRank,categoryRank});
   });
   return [...groups.values()].map(g=>({name:g.name,teamName:[...g.teamNames.values()].join(' / '),records:g.records.sort((a,b)=>a.leg-b.leg||naturalCompare(a.teamNo,b.teamNo))}));
 }
@@ -933,7 +1097,8 @@ async function printTeamRecordCertificates(){
   openCertificatePages(rows.map(r=>certificatePageHtml('teamRecordAward',{teamName:r.team?.teamName||'サンプルチーム',total:r.total!=null?fmtClock(r.total):'01:12:34.56'})),'チーム記録賞');
 }
 async function printRecordCertificates(){
-  await refreshCertificateAssetUrls();let records=allRunnerCertificateRecords();if(!records.length){records=[sampleCertificateData('recordCertificate')];toast('正式記録がないためサンプルを出力します');}openCertificatePages(records.map(r=>certificatePageHtml('recordCertificate',r)),'個人記録証');
+  if(!confirmSavedRecordRanks())return;
+  await refreshCertificateAssetUrls();if(!confirmSavedRecordRanks())return;let records=allRunnerCertificateRecords();if(!records.length){records=[sampleCertificateData('recordCertificate')];toast('正式記録がないためサンプルを出力します');}openCertificatePages(records.map(r=>certificatePageHtml('recordCertificate',r)),'個人記録証');
 }
 
 async function printFunRunCertificates(onlyAttended=true){
@@ -995,6 +1160,7 @@ function renderParticipantFormalResults(){
   const st=document.getElementById('participantFormalStatus');if(st)st.textContent=cfg.individualAwardsPublished?'結果・個人賞 公開':'正式結果 公開';
 }
 function generateDemoFormalResults(){
+  if(!PRACTICE_MODE){toast('ダミー正式結果は練習モードでのみ生成できます');return;}
   if(!teamList().length){toast('先にデモチームまたは申込チームを登録してください');return;}
   if(!confirm('現在の計測記録を初期化して、全チーム完走のダミー正式結果を生成します。よろしいですか？'))return;
   const teams=teamList(),legs=getLegCount(),start=syncedNow()-60*60*1000;const measurements={};
@@ -1087,6 +1253,7 @@ function renderEntry(){
 }
 function entryRows(){return [...document.querySelectorAll('#entryRunnerRows tr')];}
 function fillDemoEntry(){
+  if(!PRACTICE_MODE){toast('ダミー入力は練習モードでのみ利用できます');return;}
   const n=Math.floor(Math.random()*900)+100;
   document.getElementById('entryTeamName').value=`ダミーチーム${n}`;
   document.getElementById('entryRepName').value=`代表者${n}`;
@@ -1178,7 +1345,7 @@ document.getElementById('funRunEntryForm')?.addEventListener('submit',e=>{
   e.target.reset();document.getElementById('funRunCategory').value='未就学';document.getElementById('funRunAnimal').value='';renderFunRunAnimalChoices();go('funrun-complete');
 });
 
-function funRunUrl(){const u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('screen','funrun');return u.toString();}
+function funRunUrl(){return modeAppUrl('funrun').toString();}
 function renderFunRunQr(){
   const text=funRunUrl(),label=document.getElementById('funRunUrlText'),box=document.getElementById('funRunQrBox');if(label)label.textContent=text;if(!box)return;box.innerHTML='';
   if(window.QRCode){new window.QRCode(box,{text,width:220,height:220,colorDark:'#126c67',colorLight:'#ffffff',correctLevel:window.QRCode.CorrectLevel.M});}else{box.innerHTML='<div class="empty-state">QRライブラリ読込待ち</div>';}
@@ -1192,7 +1359,7 @@ function makeFunRunEntry(name,category='未就学',source='admin',animal='cheeta
 function renderFunRunAdmin(){
   const rows=funRunEntryList(),attended=rows.filter(r=>r.attended).length,stats=document.getElementById('funRunStats'),list=document.getElementById('funRunList');
   if(stats)stats.innerHTML=`<div class="application-stat"><strong>${rows.length}</strong><small>受付総数</small></div><div class="application-stat"><strong>${attended}</strong><small>参加済み</small></div><div class="application-stat"><strong>${rows.length-attended}</strong><small>未参加確認</small></div>`;
-  if(!list)return;if(!rows.length){list.innerHTML='<div class="empty-state">ファンラン参加者はまだいません。当日受付またはダミー参加者で確認できます。</div>';return;}
+  if(!list)return;if(!rows.length){list.innerHTML='<div class="empty-state">ファンラン参加者はまだいません。当日受付またはスタッフ練習モードで確認できます。</div>';return;}
   list.innerHTML=`<table class="data-table"><thead><tr><th>受付</th><th>参加者</th><th>区分・メダル</th><th>連絡・備考</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(r=>{const animal=funRunAnimalInfo(r.animal);return `<tr><td>${esc(r.receiptNo||'')}<br><small>${r.submittedAt?new Date(r.submittedAt).toLocaleString('ja-JP'):''}</small></td><td><strong>${esc(r.name||'')}</strong></td><td>${esc(r.category||'')}<br><small>メダル：${esc(animal.label)}</small></td><td>${esc(r.guardian||'')}${r.guardian&&r.phone?'<br>':''}${esc(r.phone||'')}<div class="app-detail">${esc(r.notes||'')}</div></td><td><span class="status-chip ${r.attended?'approved':'pending'}">${r.attended?'参加済み':'受付済み'}</span></td><td><button class="tiny-btn ${r.attended?'':'green'}" data-toggle-funrun="${esc(r.id)}">${r.attended?'参加取消':'参加済みにする'}</button> <button class="tiny-btn" data-print-funrun="${esc(r.id)}">参加証</button> <button class="tiny-btn" data-print-medal="${esc(r.id)}">メダル</button> <button class="tiny-btn red" data-delete-funrun="${esc(r.id)}">削除</button></td></tr>`;}).join('')}</tbody></table>`;
   list.querySelectorAll('[data-toggle-funrun]').forEach(b=>b.addEventListener('click',()=>{const r=state.funRunEntries?.[b.dataset.toggleFunrun];if(!r)return;queueWrite(`funRunEntries/${r.id}`,{...r,attended:!r.attended,attendedAt:!r.attended?syncedNow():null,updatedAt:syncedNow()});toast(!r.attended?'参加済みにしました':'参加済みを取り消しました');}));
   list.querySelectorAll('[data-print-funrun]').forEach(b=>b.addEventListener('click',()=>printOneFunRunCertificate(b.dataset.printFunrun)));
@@ -1200,7 +1367,7 @@ function renderFunRunAdmin(){
   list.querySelectorAll('[data-delete-funrun]').forEach(b=>b.addEventListener('click',()=>{const r=state.funRunEntries?.[b.dataset.deleteFunrun];if(r&&confirm(`${r.name}さんのファンラン受付を削除しますか？`)){queueWrite(`funRunEntries/${r.id}`,null,true);toast('ファンラン受付を削除しました');}}));
 }
 document.getElementById('adminAddFunRunBtn')?.addEventListener('click',()=>{const name=document.getElementById('adminFunRunName').value.trim(),category=document.getElementById('adminFunRunCategory').value,animal=document.getElementById('adminFunRunAnimal')?.value||'cheetah';if(!name){toast('氏名を入力してください');return;}const row=makeFunRunEntry(name,category,'admin',animal);queueWrite(`funRunEntries/${row.id}`,row);document.getElementById('adminFunRunName').value='';toast('当日受付を追加し、参加済みにしました');});
-document.getElementById('loadDemoFunRunBtn')?.addEventListener('click',()=>{const merged={...(state.funRunEntries||{})};[['大豊 はな','未就学','mouse'],['大杉 そら','未就学','kangaroo'],['豊永 りく','未就学','panda'],['清流 ゆい','小学生','dolphin']].forEach((x,i)=>{const r=makeFunRunEntry(x[0],x[1],'admin',x[2]);r.attended=i<3;merged[r.id]=r;});queueWrite('funRunEntries',merged);toast('ダミー参加者を4名追加しました');});
+document.getElementById('loadDemoFunRunBtn')?.addEventListener('click',()=>{if(!PRACTICE_MODE)return;const merged={...(state.funRunEntries||{})};[['大豊 はな','未就学','mouse'],['大杉 そら','未就学','kangaroo'],['豊永 りく','未就学','panda'],['清流 ゆい','小学生','dolphin']].forEach((x,i)=>{const r=makeFunRunEntry(x[0],x[1],'admin',x[2]);r.attended=i<3;r.isDemo=true;merged[r.id]=r;});queueWrite('funRunEntries',merged);toast('ダミー参加者を4名追加しました');});
 document.getElementById('exportFunRunBtn')?.addEventListener('click',()=>{const out=[['receipt_no','name','category','medal_animal','guardian','phone','notes','attended','submitted_at']];funRunEntryList().forEach(r=>out.push([r.receiptNo||'',r.name||'',r.category||'',funRunAnimalInfo(r.animal).label,r.guardian||'',r.phone||'',r.notes||'',r.attended?'yes':'no',r.submittedAt?new Date(r.submittedAt).toISOString():'']));downloadText('\uFEFF'+out.map(r=>r.map(csvEscape).join(',')).join('\r\n'),'funrun_participants_v1_0_6.csv','text/csv;charset=utf-8');});
 document.getElementById('printFunRunAttendedBtn')?.addEventListener('click',()=>printFunRunCertificates(true));
 document.getElementById('printFunRunMedalsBtn')?.addEventListener('click',()=>printFunRunMedals(true));
@@ -1243,7 +1410,7 @@ document.getElementById('toggleIndividualAwardsBtn')?.addEventListener('click',(
 });
 document.getElementById('generateDemoResultsBtn')?.addEventListener('click',()=>generateDemoFormalResults());
 
-function entryUrl(){const u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('screen','entry');return u.toString();}
+function entryUrl(){return modeAppUrl('entry').toString();}
 function renderEntryQr(){
   const text=entryUrl(),label=document.getElementById('entryUrlText'),box=document.getElementById('entryQrBox');if(label)label.textContent=text;if(!box)return;box.innerHTML='';
   if(window.QRCode){new window.QRCode(box,{text,width:220,height:220,colorDark:'#102d48',colorLight:'#ffffff',correctLevel:window.QRCode.CorrectLevel.M});}else{box.innerHTML='<div class="empty-state">QRライブラリ読込待ち</div>';}
@@ -1256,7 +1423,7 @@ function contactPrefLabel(v){return ({email:'メール',phone:'電話',fax:'FAX'
 function renderApplications(){
   const apps=applicationList(),pending=apps.filter(a=>a.status==='pending').length,approved=apps.filter(a=>a.status==='approved').length,returned=apps.filter(a=>a.status==='returned').length;
   document.getElementById('applicationStats').innerHTML=`<div class="application-stat"><strong>${apps.length}</strong><small>申込総数</small></div><div class="application-stat"><strong>${pending}</strong><small>未確認</small></div><div class="application-stat"><strong>${approved}</strong><small>承認済</small></div>`;
-  const el=document.getElementById('applicationList');if(!apps.length){el.innerHTML='<div class="empty-state">申込はまだありません。ダミー申込を追加して画面確認できます。</div>';return;}
+  const el=document.getElementById('applicationList');if(!apps.length){el.innerHTML='<div class="empty-state">申込はまだありません。スタッフ練習モードで画面確認できます。</div>';return;}
   el.innerHTML=`<table class="data-table"><thead><tr><th>受付</th><th>チーム</th><th>代表者・連絡</th><th>選手</th><th>状態</th><th>発行情報</th><th>操作</th></tr></thead><tbody>${apps.map(a=>{
     const c=a.contact||{},status=a.status||'pending',chip=status==='approved'?'approved':status==='returned'?'returned':'pending',statusText=status==='approved'?'承認済':status==='returned'?'差戻し':'未確認';
     const runnerCount=(a.runners||[]).filter(r=>r?.name).length;
@@ -1344,7 +1511,7 @@ function saveTeamDetail(){
   const filled=runners.filter(r=>r.name).length;
   toast(`チーム情報を保存しました（走者 ${filled}/${getLegCount()}区間）`);renderTeamDetail();
 }
-function backFromTeamDetail(){try{localStorage.setItem('ekiden_admin_category_v1','entries');}catch(e){}go('admin');setAdminCategoryTab('entries',false);}
+function backFromTeamDetail(){try{localStorage.setItem(PRACTICE_MODE?'ekiden_practice_admin_category_v1':'ekiden_admin_category_v1','entries');}catch(e){}go('admin');setAdminCategoryTab('entries',false);}
 
 function printEscape(s=''){return String(s).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]||c));}
 function formatEventDateForGuide(v){
@@ -1391,7 +1558,7 @@ function printTeamGuide(teamNos){
 }
 
 function teamAppLoginUrl(teamNo=''){
-  const u=new URL(location.href);u.search='';u.hash='';u.searchParams.set('screen','timer-login');u.searchParams.set('role','team');if(teamNo)u.searchParams.set('team',String(teamNo));return u.toString();
+  const u=modeAppUrl('timer-login');u.searchParams.set('role','team');if(teamNo)u.searchParams.set('team',String(teamNo));return u.toString();
 }
 function makeQrDataUrl(text,size=220){
   if(!window.QRCode)return '';
@@ -1456,7 +1623,7 @@ async function deleteTeam(no){
 function hasAnyRaceMeasurement(){return Object.keys(state.officialMeasurements||{}).length>0||Object.values(state.teamMeasurements||{}).some(bucket=>Object.keys(bucket||{}).length>0)||computedPasses().length>0;}
 function bulkDeleteRegisteredTeams(){
   const teams=teamList();if(!teams.length){toast('登録チームはありません');return;}
-  if(hasAnyRaceMeasurement()){toast('計測記録があるため一括削除できません。必要なら「現在大会を初期化」を使用してください');return;}
+  if(hasAnyRaceMeasurement()){toast('計測記録があるため一括削除できません。ダミーは「データ管理」→「既存のダミーデータだけを削除」を使用してください');return;}
   if(!confirm(`登録中の${teams.length}チームをすべて削除予定にしますか？\n申込データは残し、承認状態だけ未確認へ戻します。`))return;
   if(!confirm('本当に全チームを削除しますか？\nこの操作は「変更を保存」を押すまで確定しません。'))return;
   for(const t of teams){pendingDeletedTeamNos.add(String(t.teamNo));if(t.sourceApplicationId&&state.applications?.[t.sourceApplicationId]){const a=state.applications[t.sourceApplicationId];state.applications[t.sourceApplicationId]={...a,status:'pending',issuedTeamNo:null,issuedAccessCode:null,approvedAt:null,updatedAt:syncedNow()};pendingDeletedApplicationIds.add(String(t.sourceApplicationId));}}
@@ -1490,9 +1657,9 @@ document.getElementById('addManualApplicationBtn')?.addEventListener('click',add
 
 function makeDummyApplication(seed){
   const groups=['小学低学年（1・2年）','中学生','一般（～29歳）','一般（30歳～）'];const surnames=['山田','佐藤','高橋','小川','西村','森','岡本','藤田'];const submittedAt=syncedNow()-seed*60000,id=makeId(`dummy${seed}`),pref=['email','phone','fax','postal','student'][seed%5];
-  return {id,receiptNo:receiptNumber(id,submittedAt),teamName:['大豊ファミリー','杉の子ランナーズ','吉野川スマイル','おおとよフレンズ','山びこチーム','れいほくスターズ'][seed%6]+seed,contact:{repName:`代表 ${surnames[seed%surnames.length]}`,repType:seed%2?'保護者':'大豊学園児童・生徒',phone:'090-0000-'+String(1000+seed),email:pref==='email'?`dummy${seed}@example.com`:'',fax:pref==='fax'?'0887-00-0000':'',address:pref==='postal'?'高知県長岡郡大豊町（ダミー）':'',contactPref:pref,studentName:pref==='student'?'大豊学園 児童生徒（ダミー）':''},runners:Array.from({length:getLegCount()},(_,i)=>{const same=(i===8?2:i);return {leg:i+1,name:`${surnames[(same+seed)%surnames.length]} 選手${(same%7)+1}`,sex:(i+seed)%2?'女':'男',ageGroup:groups[(i+seed)%groups.length]};}),notes:'開発用ダミー申込',status:'pending',submittedAt,updatedAt:submittedAt};
+  return {id,receiptNo:receiptNumber(id,submittedAt),teamName:['大豊ファミリー','杉の子ランナーズ','吉野川スマイル','おおとよフレンズ','山びこチーム','れいほくスターズ'][seed%6]+seed,contact:{repName:`代表 ${surnames[seed%surnames.length]}`,repType:seed%2?'保護者':'大豊学園児童・生徒',phone:'090-0000-'+String(1000+seed),email:pref==='email'?`dummy${seed}@example.com`:'',fax:pref==='fax'?'0887-00-0000':'',address:pref==='postal'?'高知県長岡郡大豊町（ダミー）':'',contactPref:pref,studentName:pref==='student'?'大豊学園 児童生徒（ダミー）':''},runners:Array.from({length:getLegCount()},(_,i)=>{const same=(i===8?2:i);return {leg:i+1,name:`${surnames[(same+seed)%surnames.length]} 選手${(same%7)+1}`,sex:(i+seed)%2?'女':'男',ageGroup:groups[(i+seed)%groups.length]};}),notes:'開発用ダミー申込',isDemo:true,status:'pending',submittedAt,updatedAt:submittedAt};
 }
-document.getElementById('loadDemoApplicationsBtn').addEventListener('click',()=>{const merged={...(state.applications||{})};for(let i=1;i<=6;i++){const a=makeDummyApplication(i);merged[a.id]=a;}queueWrite('applications',merged);toast('ダミー申込を6件追加しました');});
+document.getElementById('loadDemoApplicationsBtn').addEventListener('click',()=>{if(!PRACTICE_MODE)return;const merged={...(state.applications||{})};for(let i=1;i<=6;i++){const a=makeDummyApplication(i);merged[a.id]=a;}queueWrite('applications',merged);toast('ダミー申込を6件追加しました');});
 document.getElementById('printAllTeamsBtn')?.addEventListener('click',()=>printTeamGuide(teamList().map(t=>t.teamNo)));
 document.getElementById('printAllAppNoticesBtn')?.addEventListener('click',()=>printTeamAppRegistrationNotices(teamList().map(t=>t.teamNo)));
 document.getElementById('saveTeamManagementBtn')?.addEventListener('click',saveTeamManagementChanges);
@@ -1562,6 +1729,7 @@ function addParticipantFromAdmin(){
 const PARTICIPANT_XLSX_MIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const PARTICIPANT_TEMPLATE_BASE64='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';
 function downloadParticipantWorkbook(bytes,filename){
+  if(PRACTICE_MODE)filename='practice_'+filename;
   const url=URL.createObjectURL(new Blob([bytes],{type:PARTICIPANT_XLSX_MIME}));
   const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);
   try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
@@ -1612,7 +1780,7 @@ function exportParticipantRosterExcel(){
 }
 async function clearParticipantRosterOnly(){
   const rows=participantRosterList();if(!rows.length){toast('参加者名簿はすでに空です');return;}
-  if(hasAnyRaceMeasurement()){toast('計測記録があるため、参加者名簿だけの削除はできません。記録を保護するため現在大会の初期化を使用してください');return;}
+  if(hasAnyRaceMeasurement()){toast('計測記録があるため、参加者名簿だけの削除はできません。ダミーは「データ管理」→「既存のダミーデータだけを削除」を使用してください');return;}
   if(supabaseMode&&!supabaseConnected){toast('SupabaseがONLINEのときに削除してください');return;}
   if(supabaseMode&&pendingQueue.length){toast('未送信データの同期完了後に削除してください');return;}
   const assigned=rows.filter(p=>p.teamNo&&!p.absent).length;
@@ -1736,7 +1904,7 @@ function participantFlowHtml(){
  ['全員','スタートに備える','担当区間と前後の走者を確認し、準備運動を行います。第1区間の走者は係の指示でスタート位置へ。'],
  ['全員','レース・タスキリレー','前走者の状況を確認し、タスキを受け渡します。必要に応じて「チーム参考計測へ」から参考タイムを記録できます。正式記録は本部が計測します。'],
  ['全員','結果確認・表彰・解散','アプリの「参加者・閲覧者」で公開された正式結果を確認。表彰・記録証は本部の案内に従い、閉会後に解散します。']];
- return `<article class="day-flow"><header class="flow-header"><p class="flow-kicker">RACE DAY GUIDE / 参加者・参加チーム向け</p><h1>大会当日の流れ</h1><p class="flow-event">${esc(cfg.eventName||'駅伝大会')}</p><p class="flow-meta">${esc(date)}　｜　集合 ${esc(assembly)}　｜　会場 ${esc(venue)}</p></header><p class="flow-intro">受付から解散まで、上から順に確認しましょう。（当日くじ引き方式）</p><ol class="flow-list">${steps.map(([role,title,desc],i)=>`<li class="flow-item"><span class="flow-number" aria-hidden="true">${i+1}</span><div><span class="flow-role">${esc(role)}</span><h2>${esc(title)}</h2><p class="flow-desc">${esc(desc)}</p></div></li>`).join('')}</ol><p class="flow-note"><b>チーム代表者へ：</b> コードはチーム内だけで共有してください。ログインやメンバー登録で困ったら本部へ。性別・年代が未登録でも出走できますが、カテゴリー別表彰の対象外となります。事前編成済みのチームは本部の案内に従ってください。</p><p class="flow-footer">お問い合わせ：${esc(cfg.contact||'大会事務局')}　｜　${esc(location.origin+location.pathname)}</p></article>`;
+ return `<article class="day-flow"><header class="flow-header"><p class="flow-kicker">RACE DAY GUIDE / 参加者・参加チーム向け</p><h1>大会当日の流れ</h1><p class="flow-event">${esc(cfg.eventName||'駅伝大会')}</p><p class="flow-meta">${esc(date)}　｜　集合 ${esc(assembly)}　｜　会場 ${esc(venue)}</p></header><p class="flow-intro">受付から解散まで、上から順に確認しましょう。（当日くじ引き方式）</p><ol class="flow-list">${steps.map(([role,title,desc],i)=>`<li class="flow-item"><span class="flow-number" aria-hidden="true">${i+1}</span><div><span class="flow-role">${esc(role)}</span><h2>${esc(title)}</h2><p class="flow-desc">${esc(desc)}</p></div></li>`).join('')}</ol><p class="flow-note"><b>チーム代表者へ：</b> コードはチーム内だけで共有してください。ログインやメンバー登録で困ったら本部へ。性別・年代が未登録でも出走できますが、カテゴリー別表彰の対象外となります。事前編成済みのチームは本部の案内に従ってください。</p><p class="flow-footer">お問い合わせ：${esc(cfg.contact||'大会事務局')}　｜　${esc(modeAppUrl().href)}</p></article>`;
 }
 function renderParticipantFlow(){const el=document.getElementById('participantFlowContent');if(el)el.innerHTML=participantFlowHtml();}
 function printParticipantFlow(){const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}const css=document.getElementById('participantFlowStyles')?.textContent||'';w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>参加者向け大会フロー</title><style>@page{size:A4 portrait;margin:10mm} ${css} body{background:#eef6fc;margin:0;padding:16px}.day-flow-actions button{border:0;border-radius:10px;padding:12px;background:#143b5b;color:#fff;font:inherit;cursor:pointer}@media print{body.flow-print-body{padding:0}}</style></head><body class="flow-print-body">${participantFlowHtml()}<div class="day-flow-actions"><button type="button" onclick="window.print()">印刷・PDF保存</button></div></body></html>`);w.document.close();}
@@ -1780,7 +1948,7 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
       sec('大会を準備する',['トップの「管理者」から数字4桁の管理者コードでログイン。大会設定 → 年度別大会管理で現在大会を確認。新年度の場合のみ「新しい大会を作成」。旧大会は過去大会として保存され、参加者・チーム・計測記録は引き継がれない。','大会・申込設定で大会名、開催日、集合時刻、会場、事務局連絡先、区間数（1〜30）、区間距離を設定し「大会設定を保存」。駅伝申込機能・ファンラン機能は運営方法に合わせて設定する。']),
       sec('アクセスコードを設定する',['大会設定 → アクセスコード設定で管理者・計測A/B/Cの初期コードを変更。管理者・計測A/B/Cは推測されにくい数字4桁。空欄のコードは変更されない。「アクセスコードを更新」後に別端末等で再ログインを確認し「初期コード変更済みを確認」。','管理者・計測係ごとに5回失敗すると、その役割のログインが最大5分制限される。連続して試さず、事務局でコードを確認する。共通マニュアルにはコードを記載しない。計測係にはマニュアルタブから本人用のコード付き操作案内を発行し、個別配布する。']),
       sec('表彰・証書・広報の事前設定',['結果・表彰 → 正式結果・表彰設定でチーム表彰順位と個人賞の種類を選び保存。表彰状・記録証テンプレート、発行者、印などを確認し、印刷テストを行う。Canva等で背景を作る場合は各証書の文字配置ガイドPNGをダウンロードし、完成時にガイドを削除して背景のみアップロードする。','必要に応じて「申込・参加者」の参加申込QR・ファンラン受付QRをPNG保存。「お知らせ」から案内を投稿し、重要連絡は上部に固定する。']),
-      sec('本番前に確認する',['概要の本番前チェック、同期状態、未送信データ、端末の時刻補正を確認。別端末でチーム出走登録・本部承認・計測・証書発行をリハーサルする。データ管理でJSONバックアップを保存する。'])],note:'新大会作成・初期化・ダミーデータ投入は本番データに影響する操作。大会名と現在のデータを確認し、バックアップを取ってから行う。'},
+      sec('本番前に確認する',['概要の本番前チェック、同期状態、未送信データ、端末の時刻補正を確認。トップのスタッフ練習モードを使い、同じ練習用URLの端末でチーム出走登録・本部承認・計測・証書発行をリハーサルする。データ管理でJSONバックアップを保存する。'])],note:'新大会作成・初期化は本番データに影響する操作。ダミーデータは練習モードに限定。大会名と現在のデータを確認し、バックアップを取ってから行う。'},
     {title:'参加者受付・チーム編成',sub:'02 / 本部・受付係',sections:[
       sec('参加者名簿を用意する',['管理者 → 当日・出走準備 → ① 事前参加者名簿。「Excelテンプレートをダウンロード」し、氏名を入力。性別・年齢区分は任意で、プルダウンから選択できる。','「Excelを読み込む」で登録。読み込みは新規追加なので、同じファイルを繰り返し読み込むと重複の原因となる。手入力の場合は氏名を入れ「参加者を追加」。名簿の氏名・性別・区分は行ごとに編集できる。']),
       sec('年齢区分（駅伝）',['未就学 ／ 小学低学年（1・2年） ／ 小学中学年（3・4年） ／ 小学高学年（5・6年） ／ 中学生 ／ 高校生 ／ 一般（～29歳） ／ 一般（30歳～）。性別は男・女、または未設定。','旧「小学生」は学年を確認して新しい区分に変更する。性別・年齢区分のいずれか未設定、または旧区分のままの場合はカテゴリー別表彰の対象外。']),
@@ -1798,12 +1966,12 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
     {title:'記録確認・結果公開・表彰',sub:'05 / 本部・記録担当',sections:[
       sec('計測記録を確認する',['管理者 → 計測管理 → 正式通過記録でチーム、区間、走者、時刻、根拠、計測人数・差を照合。必要な場合のみ「時刻修正」（HH:MM:SS.cc）。','誤ったチームを押した記録は「運営側 生計測ログ」で正しいチームに変更または削除。欠落時は「チーム参考計測」で照合し、必要な記録だけ「正式記録に採用」。採用取消も可能。']),
       sec('表彰候補を確認する',['結果・表彰でチーム順位・個人表彰候補を確認。表彰設定の上位何位、個人賞の種類が正しいか確認する。','同一選手が複数区間を走った場合、個人賞はその選手の最速ラップ1本。全個人表彰を通じて1人1回のみ受賞し、重複時は次の別選手が繰り上がる。同タイムは同順位・同時受賞。','男女別・年代別・年代×男女別は、性別と年齢区分の両方が有効な選手のみ対象。大会個人最速・チーム表彰は未設定でも対象。']),
-      sec('正式結果と証書を発行する',['記録確認を終えて「正式結果を公開」「個人賞を公開」を必要に応じて操作。参加者・閲覧者画面から公開状態を確認する。','表彰状・記録証テンプレートの発行者等を確認。「表彰状を一括PDF・印刷」「チーム記録賞を一括PDF・印刷」「個人記録証を一括PDF・印刷」で発行する。個人記録証は同じ選手の出走区間を1人1枚にまとめます。印刷画面からPDF保存も可能。']),
+      sec('正式結果と証書を発行する',['記録確認を終えて「正式結果を公開」「個人賞を公開」を必要に応じて操作。参加者・閲覧者画面から公開状態を確認する。','表彰状・記録証テンプレートの発行者等を確認。「表彰状を一括PDF・印刷」「チーム記録賞を一括PDF・印刷」「個人記録証を一括PDF・印刷」で発行する。個人記録証は同じ選手の出走区間を1人1枚にまとめます。「個人記録証の順位表示」で掲載する順位を選び、保存してから発行してください（初期設定はすべて非表示）。印刷画面からPDF保存も可能。']),
       sec('大会データを保存する',['データ管理 → 現在大会をJSONバックアップ。計測記録Excelを保存・印刷する（区間別・総合・個人最速・生計測・参考計測）。未送信0件と同期状態を確認し、最終版を保管する。'])],note:'速報と正式結果を区別する。公開前に誤記録・欠落・表彰候補を確認し、個人情報を含むファイルの共有先に注意する。'},
     {title:'補助機能・トラブル対応',sub:'06 / 本部・全係',sections:[
       sec('お知らせ・参加者閲覧・ファンラン',['お知らせタブで見出し、対象、表示種別、本文を設定し「掲示板に投稿」。参加者・閲覧者はお知らせ、チーム・記録（速報）、公開後の正式結果を閲覧できる。','従来方式の駅伝申込を使用する場合は申込・参加者の申込一覧から内容確認・承認・差戻し。外部申込を手動登録することもできる。当日くじ引き方式と重複登録しない。','ファンラン機能使用時は受付QRまたは本部の「当日受付を追加」。参加済みにすると参加証・メダルの一括出力対象になる。結果・表彰でメダルを印刷する。ファンランの年齢区分は駅伝と異なる。']),
       sec('トラブル時の確認',['ログイン不可：役割、番号、コード、通信状態を確認。管理者の連続誤入力時は制限解除を待つ。初期コードを使い続けない。','チームが表示されない：所属振分と本部承認、同期状態を確認。計測ボタンが押せない：一斉スタートと競技状態を確認。','同期不良：通信回復後に未送信が0件になるか確認し、本部へ報告。別端末の操作と記録の重複に注意。','印刷不可：ポップアップの許可、OSの印刷機能、A4縦、倍率100%（必要なら用紙に合わせる）、ヘッダー・フッターOFFを確認。PDF保存できない端末ではPCから発行する。']),
-      sec('年度切替・復元・リハーサル',['新大会作成前にバックアップ。過去大会は閲覧専用。復元・初期化は現在大会のデータに影響するため、本番中に試さない。','複数端末で受付→編成→出走登録→承認→一斉スタート→計測→終了→結果公開→証書発行まで確認する。'])],note:'アプリ更新時は最新マニュアルを再発行する。操作や通信の不具合は、端末・画面・発生時刻・対象チーム番号を控えて事務局に連絡する。'}
+      sec('年度切替・復元・リハーサル',['新大会作成前にバックアップ。過去大会は閲覧専用。復元・初期化は現在大会のデータに影響するため、本番中に試さない。','同じ練習用URLを複数端末で開いて、受付→編成→出走登録→承認→一斉スタート→計測→終了→結果公開→証書発行まで確認する。'])],note:'アプリ更新時は最新マニュアルを再発行する。操作や通信の不具合は、端末・画面・発生時刻・対象チーム番号を控えて事務局に連絡する。'}
   ];
   const pages=detailed?full:quick;
   const edition=detailed?'詳細版':'簡易版';
@@ -1817,7 +1985,7 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
 function openOperationsManual(detailed){
   if(currentSession?.role!=='admin'){toast('管理者ログインが必要です');return;}
   const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}
-  const appUrl=new URL('./',window.location.href).href;
+  const appUrl=modeAppUrl().href;
   w.document.open();w.document.write(manualDocument(detailed,state.settings||{},getLegCount(),APP_VERSION,appUrl));w.document.close();
   w.document.getElementById('manualPrint').addEventListener('click',()=>w.print());
   // No credential, roster or team data is passed to the printable document.
@@ -1837,6 +2005,7 @@ function hideRoleCodes(){
 }
 async function readRoleCodes(role=null){
   if(currentSession?.role!=='admin'||currentScreen!=='admin')throw new Error('管理者ログインが必要です');
+  if(PRACTICE_MODE)return {...PRACTICE_CODES};
   if(!supabaseMode||!supabaseReady||!sb)throw new Error('Supabaseに接続してから操作してください');
   const {data,error}=await sb.rpc('ekiden_read_access_codes',{p_role:role});
   if(error||!data||typeof data!=='object')throw new Error('コードを取得できません。追加SQLの適用・通信状態・管理者ログインを確認してください');
@@ -1874,7 +2043,7 @@ async function openOperatorGuide(which){
     if(currentSession!==session||currentScreen!=='admin'||w.closed){w.close();return;}
     const missing=operators.filter(op=>typeof codes['operator:'+op]!=='string'||weakRolePin(codes['operator:'+op]));
     if(missing.length)throw new Error('計測'+missing.join('・')+'のコードを大会設定から再入力・更新してから発行してください');
-    const u=new URL('./',location.href);u.searchParams.set('screen','timer-login');const url=u.href,qr=makeQrDataUrl(url,240);
+    const u=modeAppUrl('timer-login');const url=u.href,qr=makeQrDataUrl(url,240);
     w.document.open();w.document.write(operatorGuideDocument(operators,codes,state.settings||{},getLegCount(),APP_VERSION,url,qr));w.document.close();
     w.document.getElementById('operatorGuidePrint').addEventListener('click',()=>w.print());try{w.opener=null;}catch(e){}
   }catch(e){w.close();toast(e.message||'発行できませんでした');}
@@ -1911,7 +2080,7 @@ function safeBackupState(){
 function exportBackupJson(){
   if(currentSession?.role!=='admin'){toast('管理者ログインが必要です');return;}
   const prod={...(state.settings?.production||{}),lastBackupAt:syncedNow()};queueWrite('settings',{...(state.settings||{}),production:prod});
-  const payload={schema:'otoyo-ekiden-timer-backup',version:1,appVersion:APP_VERSION,exportedAt:new Date().toISOString(),eventId:currentEventId(),eventName:state.settings?.eventName||'',state:safeBackupState(),teamCodes:{...privateTeamCodes}};
+  const payload={schema:'otoyo-ekiden-timer-backup',mode:PRACTICE_MODE?'practice':'production',version:1,appVersion:APP_VERSION,exportedAt:new Date().toISOString(),eventId:currentEventId(),eventName:state.settings?.eventName||'',state:safeBackupState(),teamCodes:{...privateTeamCodes}};
   const date=new Date().toISOString().slice(0,10).replaceAll('-','');downloadText(JSON.stringify(payload,null,2),`ekiden_backup_${date}.json`,'application/json;charset=utf-8');toast('現在大会のバックアップを保存しました');
 }
 function exportTeamsCsv(){
@@ -1920,6 +2089,7 @@ function exportTeamsCsv(){
 async function restoreBackupFile(file){
   if(!file)return;let payload;try{payload=JSON.parse(await file.text());}catch{toast('JSONファイルを読み込めませんでした');return;}
   if(payload?.schema!=='otoyo-ekiden-timer-backup'||!payload.state){toast('駅伝アプリのバックアップ形式ではありません');return;}
+  if(PRACTICE_MODE!==(payload.mode==='practice')){toast('本番と練習のバックアップは相互に復元できません');return;}
   if(state.meta?.raceStatus==='running'){toast('計測中は復元できません');return;}if(supabaseMode&&!supabaseConnected){toast('SupabaseがONLINEのときに復元してください');return;}if(pendingQueue.length){toast('未送信データの同期完了後に復元してください');return;}
   const name=payload.eventName||payload.state?.settings?.eventName||'大会';if(!confirm(`バックアップ「${name}」を現在大会へ復元しますか？\n\n現在大会の申込・チーム・計測記録は置き換わります。過去大会アーカイブと管理者・計測係コードは残ります。`))return;
   const typed=prompt('誤操作防止のため「復元」と入力してください。');if(typed!=='復元'){toast('復元を中止しました');return;}
@@ -1950,7 +2120,7 @@ document.getElementById('finishRaceBtn').addEventListener('click',()=>{if(!confi
 document.getElementById('saveNoticeBtn').addEventListener('click',()=>{const notice=createNoticeFromForm(); if(!notice)return; queueWrite(`notices/${notice.id}`,notice); queueWrite('meta/notice',notice.body); toast('掲示板に投稿しました'); clearNoticeForm();});
 document.getElementById('clearNoticeFormBtn').addEventListener('click',()=>clearNoticeForm());
 document.getElementById('saveAccessCodesBtn').addEventListener('click',async()=>{
-  if(currentSession?.role!=='admin'||currentScreen!=='admin')return;hideRoleCodes();
+  if(currentSession?.role!=='admin'||currentScreen!=='admin')return;if(PRACTICE_MODE){toast('練習用コードは固定です。本番用コードは変更されません');return;}hideRoleCodes();
   const a=document.getElementById('newAdminCode').value.trim(),A=document.getElementById('newOpACode').value.trim(),B=document.getElementById('newOpBCode').value.trim(),C=document.getElementById('newOpCCode').value.trim();
   if(a&&!/^\d{4}$/.test(a)){toast('管理者コードは半角数字4桁にしてください');return;}
   if([a,A,B,C].some(code=>code&&weakRolePin(code))){toast('各コードは半角数字4桁（初期コード・同一数字4桁を除く）にしてください');return;}
@@ -2056,6 +2226,8 @@ document.getElementById('saveTeamDetailBtn')?.addEventListener('click',saveTeamD
 document.getElementById('saveTeamDetailBtnBottom')?.addEventListener('click',saveTeamDetail);
 
 // Certificate settings / template controls
+RECORD_RANK_FIELDS.forEach(f=>document.getElementById(`recordRank-${f.key}`)?.addEventListener('change',editRecordRankSettings));
+document.getElementById('saveRecordRankSettingsBtn')?.addEventListener('click',saveRecordRankSettings);
 const saveCertBtn=document.getElementById('saveCertificateSettingsBtn');
 if(saveCertBtn)saveCertBtn.addEventListener('click',()=>{saveCertificateConfig({organizerName:document.getElementById('certificateOrganizerName')?.value.trim()||'',issuerName:document.getElementById('certificateIssuerName')?.value.trim()||'大会実行委員長',sealMode:document.getElementById('certificateSealMode')?.value||'text',sealText:document.getElementById('certificateSealText')?.value.trim()||'大豊学園'});toast('証書設定を保存しました');});
 document.getElementById('certificateSealUpload')?.addEventListener('change',e=>{const f=e.target.files?.[0];if(f)uploadCertificateAsset('seal',f);e.target.value='';});
@@ -2070,11 +2242,161 @@ document.getElementById('printTeamRecordCertificatesBtn')?.addEventListener('cli
 document.getElementById('printRecordCertificatesBtn')?.addEventListener('click',printRecordCertificates);
 document.getElementById('printFunRunCertificatesBtn')?.addEventListener('click',()=>printFunRunCertificates(false));
 
+// Legacy production dummy cleanup: snapshot review, explicit selection, atomic server commit.
+const CLEANUP_ROOTS=new Set(['meta','settings','awards','teams','participants','applications','funRunEntries','officialMeasurements','teamMeasurements','adoptions','overrides','locks']);
+let legacyCleanupReview=null,legacyCleanupBusy=false;
+function cleanupEntries(obj){return Object.entries(obj||{}).filter(([,v])=>v&&typeof v==='object');}
+function legacyDemoApplication(row){return row?.isDemo===true||['開発用ダミー申込','開発用ダミーデータです。'].includes(row?.notes);}
+function legacyDemoTeam(row,source){
+  if(row?.isDemo===true||legacyDemoApplication(source.applications?.[row?.sourceApplicationId]))return true;
+  const names=['大豊A','大杉A','豊永A','清流A','北山A','南風A','桜丘A','みどりA','希望A','つばさA','大豊B','大杉B'];
+  const runners=row?.runners||[];
+  return names[Number(row?.teamNo)-1]===row?.teamName&&runners.length>0&&runners.every(r=>r.name==='選手'+Number(r.leg));
+}
+function legacyDemoFunRun(row){
+  return row?.isDemo===true||row?.source==='admin'&&!row.guardian&&!row.phone&&!row.notes&&[['大豊 はな','未就学','mouse'],['大杉 そら','未就学','kangaroo'],['豊永 りく','未就学','panda'],['清流 ゆい','小学生','dolphin']].some(([n,c,a])=>row.name===n&&row.category===c&&row.animal===a);
+}
+function isGeneratedDemoMeasurement(id,m){return m?.isDemo===true||m?.deviceId==='demo-results'||/^demo_\d+_\d+_\d+$/.test(String(m?.id||id));}
+function buildLegacyCleanupPlan(snapshot,selection){
+  const next=structuredClone(snapshot),deletedTeams=new Set(selection.deleteTeams||[]),clearTeams=new Set([...(selection.clearTeams||[]),...deletedTeams]),deleteApps=new Set(selection.applications||[]),deletePeople=new Set(selection.participants||[]),deleteFun=new Set(selection.funRunEntries||[]);
+  const teamNos=new Set(cleanupEntries(snapshot.teams).map(([,t])=>String(t.teamNo)));
+  if([...clearTeams].some(no=>!teamNos.has(no)))throw new Error('選択したチームが変更されています。再確認してください。');
+  const keptTeams=cleanupEntries(snapshot.teams).filter(([,t])=>!deletedTeams.has(String(t.teamNo)));
+  for(const [id,a] of cleanupEntries(snapshot.applications)){
+    if(deleteApps.has(id)&&keptTeams.some(([,t])=>String(t.sourceApplicationId||'')===id||String(a.issuedTeamNo||'')===String(t.teamNo)))throw new Error('削除する申込に残すチームがひも付いています。チームの扱いも確認してください。');
+  }
+  for(const [id,m] of cleanupEntries(snapshot.participants)){
+    if(deletePeople.has(id)&&(keptTeams.some(([,t])=>String(m.teamNo||'')===String(t.teamNo)||(t.members||[]).some(x=>String(x.id)===id)||(t.runners||[]).some(x=>String(x.participantId||'')===id))))throw new Error('削除する参加者が残すチームに所属しています。所属を確認してください。');
+  }
+  let official=0,reference=0,corrections=0,detached=0,returned=0;
+  const affectedIds=new Set(),selectedOfficial=new Set(selection.selectedOfficial||[]),selectedReferences=new Set(selection.selectedReferences||[]);
+  for(const [id,m] of cleanupEntries(next.officialMeasurements)){
+    if(clearTeams.has(String(m.teamNo))||selectedOfficial.has(id)||selection.generated&&isGeneratedDemoMeasurement(id,m)){
+      delete next.officialMeasurements[id];official++;affectedIds.add('off_'+id);if(m.id)affectedIds.add('off_'+m.id);
+    }
+  }
+  for(const [bucket,rows] of cleanupEntries(next.teamMeasurements)){
+    for(const [id,m] of cleanupEntries(rows)){
+      if(clearTeams.has(String(m.teamNo??bucket))||clearTeams.has(String(bucket))||selectedReferences.has(JSON.stringify([bucket,id]))){
+        delete rows[id];reference++;affectedIds.add('team_'+id);if(m.id)affectedIds.add('team_'+m.id);
+      }
+    }
+    if(!Object.keys(rows).length)delete next.teamMeasurements[bucket];
+  }
+  for(const root of ['adoptions','overrides'])for(const id of affectedIds){if(Object.prototype.hasOwnProperty.call(next[root]||{},id)){delete next[root][id];corrections++;}}
+  for(const [key,t] of cleanupEntries(next.teams))if(deletedTeams.has(String(t.teamNo)))delete next.teams[key];
+  for(const [id,a] of cleanupEntries(next.applications)){
+    if(deleteApps.has(id)){delete next.applications[id];continue;}
+    const linked=cleanupEntries(snapshot.teams).some(([,t])=>deletedTeams.has(String(t.teamNo))&&String(t.sourceApplicationId||'')===id);
+    if(linked||deletedTeams.has(String(a.issuedTeamNo||''))){next.applications[id]={...a,status:'pending',issuedTeamNo:null,issuedAccessCode:null,approvedAt:null};returned++;}
+  }
+  for(const [id,m] of cleanupEntries(next.participants)){
+    if(deletePeople.has(id)){delete next.participants[id];continue;}
+    if(deletedTeams.has(String(m.teamNo||''))){next.participants[id]={...m,teamNo:''};detached++;}
+  }
+  for(const id of deleteFun)delete next.funRunEntries[id];
+  for(const key of Object.keys(next.locks?.teams||{}))if(deletedTeams.has(String(key)))delete next.locks.teams[key];
+  const remaining=cleanupEntries(next.officialMeasurements).length+cleanupEntries(next.teamMeasurements).reduce((n,[,rows])=>n+cleanupEntries(rows).length,0);
+  const reset=selection.resetClock&&remaining===0&&(snapshot.meta.raceStatus!=='before'||snapshot.meta.startAt!=null||snapshot.meta.finishAt!=null||snapshot.awards.formalResultsPublished||snapshot.awards.individualAwardsPublished);
+  if(reset){next.meta={...next.meta,raceStatus:'before',startAt:null,finishAt:null};next.awards={...next.awards,formalResultsPublished:false,individualAwardsPublished:false};}
+  const replacements={};for(const root of ['teams','participants','applications','funRunEntries','officialMeasurements','teamMeasurements','adoptions','overrides','locks','meta','awards'])if(JSON.stringify(snapshot[root])!==JSON.stringify(next[root]))replacements[root]=next[root];
+  return {next,replacements,removedTeamNos:[...deletedTeams],counts:{teams:deletedTeams.size,applications:deleteApps.size,participants:deletePeople.size,funRun:deleteFun.size,official,reference,corrections,detached,returned,remaining,reset:!!reset}};
+}
+async function loadLegacyCleanupReview(){
+  if(PRACTICE_MODE||currentSession?.role!=='admin'||legacyCleanupBusy)return;
+  if(window.EKIDEN_SUPABASE_CONFIG?.url&&(!supabaseMode||!supabaseConnected||!sb)){toast('本番のSupabaseがONLINEの状態で確認してください');return;}
+  if(pendingQueue.length||teamManagementDirty){toast('未送信データの同期とチーム変更の保存を完了してください');return;}
+  legacyCleanupBusy=true;
+  try{
+    const rows=[];
+    if(supabaseMode){
+      for(let offset=0;;offset+=500){const {data,error}=await sb.from('ekiden_kv').select('path,value').order('path').range(offset,offset+499);if(error||!Array.isArray(data))throw error||new Error('データ取得失敗');rows.push(...data);if(data.length<500)break;}
+    }
+    if(currentSession?.role!=='admin'||pendingQueue.length||teamManagementDirty)throw new Error('管理者の状態が変わりました。再確認してください。');
+    const snapshot=supabaseMode?stateFromRows(rows,false):structuredClone(state);
+    if(snapshot.meta.raceStatus==='running')throw new Error('競技が計測中です。全端末で計測を終了してから「競技終了」を行い、再確認してください。');
+    legacyCleanupReview={snapshot,expected:Object.fromEntries(rows.filter(r=>CLEANUP_ROOTS.has(r.path.split('/')[0])).map(r=>[r.path,r.value])),eventId:String(snapshot.meta.eventId||'legacy-current')};
+    renderLegacyCleanupReview();
+  }catch(e){legacyCleanupReview=null;document.getElementById('legacyCleanupList').innerHTML='';document.getElementById('legacyCleanupSummary').textContent='';toast(e.message||'確認に失敗しました');}
+  finally{legacyCleanupBusy=false;if(legacyCleanupReview)updateCleanupSummary();}
+}
+function renderLegacyCleanupReview(){
+  if(!legacyCleanupReview)return;
+  const data=legacyCleanupReview.snapshot,el=document.getElementById('legacyCleanupList');
+  const teams=cleanupEntries(data.teams).sort((a,b)=>naturalCompare(a[1].teamNo,b[1].teamNo));
+  const official=cleanupEntries(data.officialMeasurements),references=cleanupEntries(data.teamMeasurements).flatMap(([,v])=>cleanupEntries(v));
+  const tag=hint=>hint?'<span class="cleanup-candidate">ダミー候補</span>':'';
+  const items=(root,label,render,candidate)=>'<details class="cleanup-group"><summary>'+label+'（'+cleanupEntries(data[root]).length+'件）</summary><button type="button" class="tiny-btn" data-cleanup-all="'+root+'">この一覧をすべて選択</button><div class="cleanup-rows">'+cleanupEntries(data[root]).map(([id,r])=>'<label class="cleanup-row"><input type="checkbox" data-cleanup-kind="'+root+'" value="'+esc(id)+'" data-candidate="'+(candidate(r)?'1':'0')+'"><span>'+render(r)+tag(candidate(r))+'</span></label>').join('')+'</div></details>';
+  el.innerHTML='<p class="hint"><b>'+esc(data.settings.eventName||'大会')+'</b>　現在の登録を確認してください。候補表示だけでは削除されません。</p>'+
+    '<details class="cleanup-group" open><summary>駅伝チーム（'+teams.length+'件）</summary><div class="cleanup-rows">'+teams.map(([,t])=>{
+      const no=String(t.teamNo),n=official.filter(([,m])=>String(m.teamNo)===no).length,ref=references.filter(([,m])=>String(m.teamNo)===no).length,hint=legacyDemoTeam(t,data);
+      return '<div class="cleanup-team"><div><strong>'+esc(no)+' '+esc(t.teamName||'名称未設定')+'</strong> '+tag(hint)+'<small>運営計測 '+n+'件 ／ 参考計測 '+ref+'件</small></div><select aria-label="'+esc(no)+'の削除対象" data-cleanup-team="'+esc(no)+'" data-candidate="'+(hint?'1':'0')+'"><option value="">残す</option><option value="records">記録だけ削除</option><option value="team">チームと記録を削除</option></select></div>';
+    }).join('')+'</div></details>'+
+    items('participants','参加者名簿',r=>'<strong>'+esc(r.name||'氏名未設定')+'</strong> <small>所属 '+esc(r.teamNo||'未所属')+'</small>',r=>r.isDemo===true)+
+    items('applications','駅伝申込',r=>'<strong>'+esc(r.teamName||'名称未設定')+'</strong> <small>'+esc(r.receiptNo||'')+'</small>',legacyDemoApplication)+
+    items('funRunEntries','ファンラン受付',r=>'<strong>'+esc(r.name||'氏名未設定')+'</strong> <small>'+esc(r.receiptNo||'')+'</small>',legacyDemoFunRun)+
+    '<details class="cleanup-group"><summary>個別の運営計測（'+official.length+'件）</summary><div class="cleanup-rows">'+official.map(([id,m])=>'<label class="cleanup-row"><input type="checkbox" data-cleanup-official value="'+esc(id)+'"><span>'+esc(m.teamNo||'')+' '+esc(m.teamName||'')+' ／ '+esc(fmtTimeOfDay(m.at))+' ／ 計測'+esc(m.operator||'')+' '+esc(m.runnerName||'')+tag(isGeneratedDemoMeasurement(id,m))+'</span></label>').join('')+'</div></details>'+
+    '<details class="cleanup-group"><summary>個別の参考計測（'+references.length+'件）</summary><div class="cleanup-rows">'+cleanupEntries(data.teamMeasurements).flatMap(([bucket,rows])=>cleanupEntries(rows).map(([id,m])=>'<label class="cleanup-row"><input type="checkbox" data-cleanup-reference value="'+esc(JSON.stringify([bucket,id]))+'"><span>'+esc(m.teamNo||bucket)+' '+esc(m.teamName||'')+' ／ '+esc(fmtTimeOfDay(m.at))+'</span></label>')).join('')+'</div></details>'+
+    '<label class="cleanup-row"><input id="cleanupGenerated" type="checkbox"> <span>旧「ダミー正式結果を生成」で作られた運営計測だけ削除（'+official.filter(([id,m])=>isGeneratedDemoMeasurement(id,m)).length+'件）</span></label>'+
+    '<label class="cleanup-row"><input id="cleanupResetClock" type="checkbox" checked> <span>残る計測が0件の場合のみ、スタート・終了時刻を開始前へ戻し、結果公開を解除する</span></label>'+
+    '<div class="action-row wrap"><button class="secondary-btn" type="button" id="chooseCleanupCandidates">ダミー候補を選択</button><button class="secondary-btn" type="button" id="clearCleanupSelection">選択解除</button></div>';
+  el.querySelectorAll('input,select').forEach(x=>x.addEventListener('change',updateCleanupSummary));
+  el.querySelectorAll('[data-cleanup-all]').forEach(b=>b.addEventListener('click',()=>{if(!confirm('この一覧のすべてがダミーデータであることを確認しましたか？'))return;el.querySelectorAll('[data-cleanup-kind="'+b.dataset.cleanupAll+'"]').forEach(x=>x.checked=true);updateCleanupSummary();}));
+  document.getElementById('chooseCleanupCandidates').addEventListener('click',()=>{el.querySelectorAll('[data-cleanup-team][data-candidate="1"]').forEach(x=>x.value='team');el.querySelectorAll('[data-cleanup-kind][data-candidate="1"]').forEach(x=>x.checked=true);updateCleanupSummary();});
+  document.getElementById('clearCleanupSelection').addEventListener('click',()=>{el.querySelectorAll('[data-cleanup-team]').forEach(x=>x.value='');el.querySelectorAll('[data-cleanup-kind],[data-cleanup-official],[data-cleanup-reference],#cleanupGenerated').forEach(x=>x.checked=false);updateCleanupSummary();});
+  updateCleanupSummary();
+}
+function getCleanupSelection(){
+  const el=document.getElementById('legacyCleanupList'),selects=[...el.querySelectorAll('[data-cleanup-team]')];
+  return {selectedOfficial:[...el.querySelectorAll('[data-cleanup-official]:checked')].map(x=>x.value),selectedReferences:[...el.querySelectorAll('[data-cleanup-reference]:checked')].map(x=>x.value),deleteTeams:selects.filter(x=>x.value==='team').map(x=>x.dataset.cleanupTeam),clearTeams:selects.filter(x=>x.value==='records').map(x=>x.dataset.cleanupTeam),...Object.fromEntries(['participants','applications','funRunEntries'].map(k=>[k,[...el.querySelectorAll('[data-cleanup-kind="'+k+'"]:checked')].map(x=>x.value)])),generated:!!document.getElementById('cleanupGenerated')?.checked,resetClock:!!document.getElementById('cleanupResetClock')?.checked};
+}
+function cleanupSummaryText(c){
+  return 'チーム '+c.teams+'件、運営計測 '+c.official+'件、参考計測 '+c.reference+'件、修正・採用 '+c.corrections+'件、名簿 '+c.participants+'人、申込 '+c.applications+'件、ファンラン '+c.funRun+'件を削除。残す計測 '+c.remaining+'件。残す参加者の所属解除 '+c.detached+'人、残す申込の未確認戻し '+c.returned+'件。'+(c.reset?'計測時計・公開状態を開始前に戻します。':'大会の計測時計は変更しません。');
+}
+function updateCleanupSummary(){
+  const box=document.getElementById('legacyCleanupSummary'),btn=document.getElementById('executeLegacyCleanupBtn');btn.disabled=true;
+  if(!legacyCleanupReview){box.textContent='';return;}
+  try{const plan=buildLegacyCleanupPlan(legacyCleanupReview.snapshot,getCleanupSelection());box.textContent=cleanupSummaryText(plan.counts);btn.disabled=!Object.keys(plan.replacements).length||legacyCleanupBusy;}
+  catch(e){box.textContent=e.message;}
+}
+async function executeLegacyCleanup(){
+  if(PRACTICE_MODE||currentSession?.role!=='admin'||!legacyCleanupReview||legacyCleanupBusy)return;
+  if(pendingQueue.length||state.meta.raceStatus==='running'||currentEventId()!==legacyCleanupReview.eventId||teamManagementDirty){toast('計測終了・未送信0件・チーム変更保存を確認し、対象を再確認してください');return;}
+  let plan;try{plan=buildLegacyCleanupPlan(legacyCleanupReview.snapshot,getCleanupSelection());}catch(e){toast(e.message);return;}
+  if(!Object.keys(plan.replacements).length){toast('削除対象がありません');return;}
+  if(!confirm(cleanupSummaryText(plan.counts)+'\n\n選択対象がダミーであること、全ての計測端末で送信が完了しログアウトしたことを確認してください。本番の大会設定・過去大会は残します。'))return;
+  if(prompt('実行する場合は「ダミー削除」と入力してください。')!=='ダミー削除')return;
+  legacyCleanupBusy=true;document.getElementById('executeLegacyCleanupBtn').disabled=true;
+  try{
+    if(supabaseMode){
+      if(!supabaseConnected||!sb)throw new Error('Supabaseへ再接続してください');
+      const {data:codes,error:codeError}=await sb.rpc('ekiden_list_team_codes');if(codeError)throw codeError;
+      if(currentSession?.role!=='admin'||!legacyCleanupReview||pendingQueue.length||state.meta.raceStatus==='running'||currentEventId()!==legacyCleanupReview.eventId)throw new Error('大会の状態が変わりました。再確認してください。');
+      const backup=structuredClone(legacyCleanupReview.snapshot);delete backup.credentials;delete backup.eventArchives;backup.locks={operators:{},teams:{}};
+      downloadText(JSON.stringify({schema:'otoyo-ekiden-timer-backup',mode:'production',version:1,appVersion:APP_VERSION,exportedAt:new Date().toISOString(),eventId:legacyCleanupReview.eventId,eventName:backup.settings.eventName,state:backup,teamCodes:Object.fromEntries((codes||[]).map(r=>[String(r.team_no),String(r.access_code||'')]))},null,2),'ekiden_before_dummy_cleanup_'+Date.now()+'.json','application/json;charset=utf-8');
+      const edits=plan.replacements;
+      const {data,error}=await sb.rpc('ekiden_cleanup_demo_v116',{p_expected:legacyCleanupReview.expected,p_replacements:edits,p_removed_team_nos:plan.removedTeamNos});
+      if(error||data!==true)throw new Error(error?.message||'削除に失敗しました。追加SQLを確認してください。');
+      await refreshRemoteState();await loadPrivateTeamCodes();
+    }else{
+      if(window.EKIDEN_SUPABASE_CONFIG?.url)throw new Error('本番Supabase未接続です');
+      for(const root of CLEANUP_ROOTS)if(JSON.stringify(state[root])!==JSON.stringify(legacyCleanupReview.snapshot[root]))throw new Error('データが変わりました。対象を再確認してください。');
+      downloadText(JSON.stringify({schema:'otoyo-ekiden-timer-backup',mode:'production',version:1,eventName:state.settings.eventName,state:safeBackupState(),teamCodes:{}},null,2),'ekiden_before_dummy_cleanup_'+Date.now()+'.json','application/json;charset=utf-8');
+      state=plan.next;saveLocalSnapshot();renderCurrent();
+    }
+    legacyCleanupReview=null;document.getElementById('legacyCleanupList').innerHTML='';document.getElementById('legacyCleanupSummary').textContent='指定したダミーデータの削除が完了しました。大会設定は保持しました。';toast('指定したデータのみ削除しました');
+  }catch(e){console.error(e);legacyCleanupReview=null;document.getElementById('legacyCleanupList').innerHTML='';document.getElementById('legacyCleanupSummary').textContent='削除を完了できませんでした。対象を再確認してください：'+(e.message||'通信エラー');toast('削除を完了できませんでした。確認してください');}
+  finally{legacyCleanupBusy=false;}
+}
+document.getElementById('reviewLegacyCleanupBtn')?.addEventListener('click',loadLegacyCleanupReview);
+document.getElementById('executeLegacyCleanupBtn')?.addEventListener('click',executeLegacyCleanup);
+
 // ---------- Demo / reset / export ----------
 const demoNames=['大豊A','大杉A','豊永A','清流A','北山A','南風A','桜丘A','みどりA','希望A','つばさA','大豊B','大杉B'];
 function demoTeams(){const obj={};demoNames.forEach((name,i)=>{const no=String(i+1);obj[teamKey(no)]={teamNo:no,teamName:name,accessCode:String(1001+i),runners:Array.from({length:getLegCount()},(_,j)=>({name:`選手${j+1}`,sex:j%2?'女':'男',ageGroup:j%4===0?'小学高学年（5・6年）':j%4===1?'中学生':j%4===2?'一般（～29歳）':'一般（30歳～）',leg:j+1}))};});return obj;}
-document.getElementById('loadDemoBtn').addEventListener('click',async()=>{if(!confirm('デモ12チームを読み込み、現在の計測データを初期化しますか？'))return;const teams=demoTeams();if(supabaseMode){for(const t of Object.values(teams)){if(!(await setTeamSecret(t.teamNo,t.accessCode)))return;}}queueWrite('teams',teams);clearRaceMeasurements();toast('デモ12チームを読み込みました');});
+document.getElementById('loadDemoBtn').addEventListener('click',()=>{if(!PRACTICE_MODE){toast('ダミーチームは練習モードでのみ利用できます');return;}resetPracticeRoom();});
 document.getElementById('resetBtn').addEventListener('click',async()=>{
+  if(PRACTICE_MODE){resetPracticeRoom();return;}
   if(!confirm('現在大会の駅伝申込・ファンラン受付・チーム・計測記録・設定を初期化します。過去大会アーカイブと管理者・計測係コードは残ります。よろしいですか？'))return;if(prompt('誤操作防止のため「初期化」と入力してください。')!=='初期化'){toast('初期化を中止しました');return;}
   if(supabaseMode&&!supabaseConnected){toast('SupabaseがONLINEのときに初期化してください');return;}if(pendingQueue.length){toast('未送信データの同期完了後に初期化してください');return;}
   if(supabaseMode&&supabaseReady){const {error}=await sb.rpc('ekiden_prepare_new_event');if(error){console.error('ekiden_prepare_new_event failed',error);const msg=String(error.message||error.details||'').slice(0,120);toast(`端末セッションの整理に失敗しました${msg?`：${msg}`:''}`);return;}}privateTeamCodes={};
@@ -2167,22 +2489,22 @@ document.getElementById('exportResultsBtn').addEventListener('click',()=>{
   const out=[['team_no','team_name','leg','distance_km','runner_name','sex','age_group','lap_time','total_time','source']];computedPasses().sort((a,b)=>naturalCompare(a.teamNo,b.teamNo)||a.leg-b.leg).forEach(p=>{const r=runnerFor(p.teamNo,p.leg)||{};out.push([p.teamNo,p.teamName,p.leg,getLegDistance(p.leg)??'',r.name||'',normalizeSex(r.sex),normalizeAgeGroup(r.ageGroup,r.age),fmtClock(lapTime(p)),fmtClock(p.officialAt-state.meta.startAt),p.source]);});downloadText('\uFEFF'+out.map(r=>r.map(csvEscape).join(',')).join('\r\n'),'ekiden_results_v1.csv','text/csv;charset=utf-8');
 });
 function csvEscape(v){const s=String(v??'');return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;}
-function downloadText(text,name,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+function downloadText(text,name,type){if(PRACTICE_MODE&&!name.startsWith('practice_'))name='practice_'+name;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
 
 // ---------- Clocks / cross-tab ----------
 function renderElapsed(){
   const end=state.meta.raceStatus==='finished'&&state.meta.finishAt?state.meta.finishAt:syncedNow();const v=state.meta.startAt?fmtClock(Math.max(0,end-state.meta.startAt)):'00:00:00.00';const a=document.getElementById('elapsedClock'),b=document.getElementById('teamElapsedClock');if(a)a.textContent=v;if(b)b.textContent=v;
 }
 setInterval(renderElapsed,250);
-window.addEventListener('storage',e=>{if(supabaseMode)return;if(e.key===STORAGE_KEY){state=loadLocalState();renderCurrent();}});
+window.addEventListener('storage',e=>{if(supabaseMode||(PRACTICE_MODE&&practiceConnected))return;if(e.key===STORAGE_KEY){state=loadLocalState();renderCurrent();}});
 window.addEventListener('beforeunload',()=>{});
 
-bindPublicRefresh();renderElapsed();renderSyncStatus();initSupabase();
+initPracticeUi();bindPublicRefresh();renderElapsed();renderSyncStatus();initSupabase();
 const initialParams=new URLSearchParams(location.search),initialScreen=initialParams.get('screen');if(initialScreen==='participant-flow')go('participant-flow');else if(initialScreen==='entry')go('entry');else if(initialScreen==='funrun')go('funrun-entry');else if(initialScreen==='timer-login'){go(initialParams.get('role')==='team'?'team-login':'timer-login');}else renderTopStatus();
 
 
 // ---------- 管理画面カテゴリタブ (v1.0.7) ----------
-const ADMIN_TAB_KEY='ekiden_admin_category_v1';
+const ADMIN_TAB_KEY=PRACTICE_MODE?'ekiden_practice_admin_category_v1':'ekiden_admin_category_v1';
 const ADMIN_TAB_CAPTIONS={overview:'大会状況・同期状態・本番前チェック',settings:'年度切替・アクセスコード・大会設定',entries:'申込受付・ファンラン・従来方式のチーム登録・QR',dayprep:'事前参加者名簿・当日チーム編成・各チーム出走登録・本部承認',results:'正式結果・表彰設定・表彰状・記録証・ファンランメダル',timing:'計測コード・正式通過・生計測ログ・参考計測',notices:'参加者向けのお知らせを作成・管理',data:'バックアップ・Excel/CSV出力・テスト・初期化',manual:'簡易版・詳細版の大会運営マニュアルを発行'};
 function setAdminCategoryTab(tab,save=true){if(tab!=='settings')hideRoleCodes();const valid=ADMIN_TAB_CAPTIONS[tab]?tab:'overview';document.querySelectorAll('.admin-category-tab').forEach(btn=>{const active=btn.dataset.adminTab===valid;btn.classList.toggle('active',active);btn.setAttribute('aria-selected',active?'true':'false');});document.querySelectorAll('.admin-tab-panel').forEach(panel=>panel.classList.toggle('admin-tab-visible',panel.dataset.adminCategory===valid));const caption=document.getElementById('adminTabCaption');if(caption)caption.textContent=ADMIN_TAB_CAPTIONS[valid];if(save){try{localStorage.setItem(ADMIN_TAB_KEY,valid);}catch(e){}}}
 function initAdminCategoryTabs(){const tabs=document.getElementById('adminCategoryTabs');if(!tabs)return;tabs.querySelectorAll('.admin-category-tab').forEach(btn=>btn.addEventListener('click',()=>setAdminCategoryTab(btn.dataset.adminTab)));let saved='overview';try{saved=localStorage.getItem(ADMIN_TAB_KEY)||'overview';}catch(e){}setAdminCategoryTab(saved,false);}

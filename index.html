@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.14" />
+  <link rel="stylesheet" href="styles.css?v=1.1.16" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -21,6 +21,7 @@
 </head>
 <body>
   <div id="app" class="app-shell">
+    <div class="practice-banner" data-practice-only><div><strong>⚠ スタッフ練習モード</strong><small id="practiceSyncText">練習・端末内のみ</small><small>本番データは変更されません</small></div><button id="practiceExitBtn" type="button">本番に戻る</button></div>
     <header class="app-topbar hidden" id="appTopbar">
       <button class="icon-button" id="homeBtn" aria-label="トップへ戻る">⌂</button>
       <div class="topbar-copy">
@@ -44,6 +45,13 @@
           </div>
         </div>
 
+        <button class="practice-launch" data-live-only data-open-practice type="button">スタッフ練習モードを開く <small>本番と別のタブ・別データで操作説明</small></button>
+        <section class="practice-room-panel" data-practice-only>
+          <h2>練習ルーム</h2><p>同じ練習URLを共有すると、スタッフ端末で練習の計測・確認ができます。実名や本番の参加者情報は入力しないでください。</p>
+          <div class="practice-room-share"><div id="practiceRoomQr"></div><div><label for="practiceShareUrl">練習専用URL</label><input id="practiceShareUrl" type="text" readonly /><button id="practiceCopyBtn" class="secondary-btn" type="button">URLをコピー</button></div></div>
+          <p class="practice-pins">練習専用コード：管理者 <b>2468</b> ／ 計測A <b>2461</b> ／ B <b>2462</b> ／ C <b>2463</b>。初期チーム1～12のコードは1001～1012です。</p>
+          <div class="action-row wrap"><strong>状態：<span id="practiceRaceStatus">開始前</span></strong><button class="primary-btn" id="practiceStartBtn" type="button">練習スタート</button><button class="secondary-btn" id="practiceFinishBtn" type="button">練習終了</button><button class="danger-btn" id="practiceResetBtn" type="button">練習だけリセット</button></div>
+        </section>
         <div class="public-refresh-tools"><span>自動同期／画面上端から下に引いて更新</span><button type="button" class="public-refresh-btn" data-public-refresh>↻ 最新情報に更新</button></div>
         <section id="topImportantSection" class="top-important hidden" aria-labelledby="topImportantTitle">
           <div class="top-important-head"><div><small>IMPORTANT</small><strong id="topImportantTitle">重要なお知らせ</strong></div><button class="top-important-link" data-go="participant">すべて見る ›</button></div>
@@ -88,7 +96,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.14 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.16 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -130,7 +138,7 @@
                   <tbody id="entryRunnerRows"></tbody>
                 </table>
               </div>
-              <div class="runner-tools"><button type="button" class="secondary-btn" id="copyPrevRunnerBtn">直前の走者を次の空欄へコピー</button><button type="button" class="secondary-btn" id="fillDemoEntryBtn">ダミー入力</button></div>
+              <div class="runner-tools"><button type="button" class="secondary-btn" id="copyPrevRunnerBtn">直前の走者を次の空欄へコピー</button><button type="button" class="secondary-btn" id="fillDemoEntryBtn" data-practice-only>ダミー入力</button></div>
             </fieldset>
 
             <fieldset>
@@ -357,7 +365,7 @@
               <button class="secondary-btn" id="exportRecordExcelResultsBtn" type="button">計測記録Excel出力</button>
               <button class="secondary-btn" id="toggleFormalResultsBtn">正式結果を公開</button>
               <button class="secondary-btn" id="toggleIndividualAwardsBtn">個人賞を公開</button>
-              <button class="secondary-btn" id="generateDemoResultsBtn">ダミー正式結果を生成</button>
+              <button class="secondary-btn" id="generateDemoResultsBtn" data-practice-only>ダミー正式結果を生成</button>
             </div>
             <div class="results-preview-grid">
               <div><h3>チーム正式順位</h3><div id="adminFormalTeamResults" class="table-wrap"></div></div>
@@ -382,6 +390,16 @@
                 <button class="primary-btn" id="saveCertificateSettingsBtn" type="button">証書設定を保存</button>
               </div>
             </div>
+            <fieldset class="record-rank-settings">
+              <legend>個人記録証の順位表示</legend>
+              <div class="record-rank-options">
+                <label><input type="checkbox" id="recordRank-overall" /> 区間順位 <small>同じ区間の全選手</small></label>
+                <label><input type="checkbox" id="recordRank-gender" /> 男女別順位 <small>同じ区間・性別</small></label>
+                <label><input type="checkbox" id="recordRank-category" /> カテゴリー別順位 <small>同じ区間・年代×性別</small></label>
+              </div>
+              <p class="hint">すべてオフにすると区間・距離・タイムのみを掲載します。性別または年代が未設定の選手は男女別・カテゴリー別の順位を掲載しません。表彰判定や公開結果・計測記録には影響しません。</p>
+              <div class="action-row wrap"><button class="primary-btn" id="saveRecordRankSettingsBtn" type="button" disabled>順位表示設定を保存</button><span class="hint" role="status" id="recordRankSettingsStatus">保存済みの設定で発行されます</span></div>
+            </fieldset>
             <div class="certificate-template-grid">
               <div class="certificate-template-card">
                 <div class="certificate-template-head"><h3>チーム表彰状</h3><span>総合順位</span></div>
@@ -441,7 +459,7 @@
           </article>
 
           <article class="panel wide funrun-admin-panel admin-tab-panel" data-admin-category="entries">
-            <div class="panel-heading"><h2>ファンラン参加者</h2><div class="action-row wrap"><button class="secondary-btn" id="loadDemoFunRunBtn">ダミー参加者を追加</button><button class="text-btn" id="exportFunRunBtn">CSV出力</button><button class="primary-btn" id="printFunRunAttendedBtn">参加証を一括PDF・印刷</button></div></div>
+            <div class="panel-heading"><h2>ファンラン参加者</h2><div class="action-row wrap"><button class="secondary-btn" id="loadDemoFunRunBtn" data-practice-only>ダミー参加者を追加</button><button class="text-btn" id="exportFunRunBtn">CSV出力</button><button class="primary-btn" id="printFunRunAttendedBtn">参加証を一括PDF・印刷</button></div></div>
             <div class="application-stats" id="funRunStats"></div>
             <div class="funrun-quick-entry">
               <strong>当日受付を追加</strong>
@@ -455,7 +473,7 @@
           </article>
 
           <article class="panel wide admin-tab-panel" data-admin-category="entries">
-            <div class="panel-heading"><h2>申込一覧</h2><div class="action-row wrap"><button class="secondary-btn" id="addManualApplicationBtn">外部申込を手動登録</button><button class="secondary-btn" id="loadDemoApplicationsBtn">ダミー申込を追加</button><button class="text-btn" id="exportApplicationsBtn">申込一覧をCSV保存</button></div></div>
+            <div class="panel-heading"><h2>申込一覧</h2><div class="action-row wrap"><button class="secondary-btn" id="addManualApplicationBtn">外部申込を手動登録</button><button class="secondary-btn" id="loadDemoApplicationsBtn" data-practice-only>ダミー申込を追加</button><button class="text-btn" id="exportApplicationsBtn">申込一覧をCSV保存</button></div></div>
             <p class="hint">紙・別フォーム・電話などで受け付けた申込も登録できます。外部申込は、代表者・連絡先・走者が未確定でも空欄のまま仮登録し、後から「詳細・編集」で追記できます。</p>
             <div class="application-stats" id="applicationStats"></div>
             <div id="applicationList" class="table-wrap"></div>
@@ -577,10 +595,22 @@
             <p class="hint">発行後のプレビューで「印刷・PDF保存」を押し、印刷先を選択してください。スマートフォンではOS・ブラウザの印刷機能を使用します。</p>
           </article>
 
+          <article class="panel wide admin-tab-panel" data-admin-category="data" data-live-only>
+            <div class="panel-heading"><h2>既存のダミーデータだけを削除</h2><span class="mini-badge">管理者専用</span></div>
+            <p>以前のダミーチーム・練習計測を選んで削除できます。大会名・日付・設定・過去大会は残します。チームに関連する計測とコードも削除されますが、残すチームと選手は保護します。</p>
+            <p class="warning-box">計測係・チームの全端末で未送信0件を確認してログアウトし、競技終了後に実行してください。候補は自動判定の目安です。実データと混在する場合は、必ず対象を目視確認してください。</p>
+            <div class="action-row wrap"><button class="secondary-btn" id="reviewLegacyCleanupBtn" type="button">削除対象を確認</button></div>
+            <div id="legacyCleanupList"></div>
+            <p id="legacyCleanupSummary" class="cleanup-summary" role="status" aria-live="polite"></p>
+            <button class="danger-btn" id="executeLegacyCleanupBtn" type="button" disabled>選択したダミーデータのみ削除</button>
+            <small class="hint">実行直前にJSONバックアップを保存し、確認時からデータが変わっていた場合は削除を中止します。</small>
+          </article>
           <article class="panel wide danger-zone admin-tab-panel" data-admin-category="data">
-            <div class="panel-heading"><h2>テスト・初期化</h2><span class="mini-badge">管理者専用</span></div>
-            <p>テスト用の12チーム読込、参加者名簿のみの削除、現在大会全体の初期化ができます。本番運用では誤操作に注意してください。参加者名簿のみ削除では大会設定・チーム枠・アクセスコード等は残ります。過去大会アーカイブも残ります。</p>
-            <div class="action-row wrap"><button class="secondary-btn" id="loadDemoBtn">デモ12チームを読込</button><button class="danger-btn" id="clearParticipantRosterBtnMirror">参加者名簿のみ削除</button><button class="danger-btn" id="resetBtn">現在大会を初期化</button></div>
+            <div class="panel-heading"><h2>練習・初期化</h2><span class="mini-badge">管理者専用</span></div>
+            <p data-live-only>ダミーデータの投入は本番では行えません。スタッフ練習モードを別タブで開いてください。</p>
+            <button data-live-only data-open-practice class="secondary-btn" type="button">スタッフ練習モードを開く</button>
+            <p data-practice-only>練習のデータだけをリセットできます。本番には影響しません。</p>
+            <div class="action-row wrap"><button class="secondary-btn" id="loadDemoBtn" data-practice-only>デモ12チームを読込</button><button class="danger-btn" id="clearParticipantRosterBtnMirror">参加者名簿のみ削除</button><button class="danger-btn" id="resetBtn">現在大会を初期化</button></div>
           </article>
         </div>
       </section>
@@ -714,6 +744,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.14"></script>
+  <script type="module" src="app.js?v=1.1.16"></script>
 </body>
 </html>
