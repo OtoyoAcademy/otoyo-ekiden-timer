@@ -8,7 +8,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234' };
-const APP_VERSION='1.1.12';
+const APP_VERSION='1.1.13';
 const weakRolePin=code=>!/^\d{4}$/.test(code)||code==='1234'||/^(\d)\1{3}$/.test(code);
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
@@ -51,6 +51,7 @@ let supabaseConnected = false;
 let sb = null;
 let supabaseUserId = null;
 let realtimeChannel = null;
+let publicStateRevision = 0;
 let privateTeamCodes = {};
 let serverTimeTimer = null;
 let heartbeatTimer = null;
@@ -303,12 +304,27 @@ function renderNoticeBoardAdmin(){
   el.querySelectorAll('[data-pin-notice]').forEach(b=>b.addEventListener('click',()=>{const n=state.notices?.[b.dataset.pinNotice];if(!n)return;queueWrite(`notices/${n.id}`,{...n,pinned:!n.pinned,updatedAt:syncedNow()});toast(!n.pinned?'上部に固定しました':'固定を解除しました');}));
   el.querySelectorAll('[data-delete-notice]').forEach(b=>b.addEventListener('click',()=>{const n=state.notices?.[b.dataset.deleteNotice];if(!n)return;if(confirm('このお知らせを削除しますか？')){queueWrite(`notices/${n.id}`,null,true);toast('お知らせを削除しました');}}));
 }
+// Participant accordions: preserve expansion by event and item ID, not by list position.
+const participantDisclosureCache=new WeakMap();
+function updateParticipantDisclosureList(el,html){
+  const eventId=currentEventId(),previous=participantDisclosureCache.get(el);
+  if(previous?.eventId===eventId&&previous.html===html)return;
+  const opened=new Set(previous?.eventId===eventId?[...el.querySelectorAll('details[open][data-disclosure-id]')].map(d=>d.dataset.disclosureId):[]);
+  const focused=document.activeElement?.closest('details[data-disclosure-id]');
+  const focusId=focused&&el.contains(focused)&&previous?.eventId===eventId?focused.dataset.disclosureId:null;
+  el.innerHTML=html;
+  el.querySelectorAll('details[data-disclosure-id]').forEach(d=>{
+    d.open=opened.has(d.dataset.disclosureId);
+    if(d.dataset.disclosureId===focusId)d.querySelector('summary')?.focus({preventScroll:true});
+  });
+  participantDisclosureCache.set(el,{eventId,html});
+}
 function renderParticipantNotices(){
   const el=document.getElementById('participantNoticeBoard'); if(!el)return;
   const rows=noticeList(false).filter(n=>n.visible!==false);
   const count=document.getElementById('participantNoticeCount'); if(count)count.textContent=`${rows.length}件`;
-  if(!rows.length){el.innerHTML='<div class="notice-empty">現在、お知らせはありません。</div>';return;}
-  el.innerHTML=rows.map(n=>`<details class="participant-notice-item ${n.priority==='important'?'important':''} ${n.pinned?'pinned':''}"><summary><div class="participant-notice-summary-main"><div class="notice-card-title">${esc(n.title||'大会からのお知らせ')}</div><div class="notice-tags"><span class="notice-tag audience">${esc(audienceLabel(n.audience))}</span><span class="notice-tag ${n.priority==='important'?'important':''}">${esc(priorityLabel(n.priority))}</span>${n.pinned?'<span class="notice-tag pinned">固定</span>':''}</div></div><div class="participant-notice-summary-side"><span>${esc(fmtNoticeTime(n.updatedAt||n.createdAt))}</span><b class="disclosure-mark">＋</b></div></summary><div class="participant-notice-body">${esc(n.body||'').replace(/\n/g,'<br>')}</div></details>`).join('');
+  if(!rows.length){updateParticipantDisclosureList(el,'<div class="notice-empty">現在、お知らせはありません。</div>');return;}
+  updateParticipantDisclosureList(el,rows.map(n=>`<details data-disclosure-id="${esc(n.id)}" class="participant-notice-item ${n.priority==='important'?'important':''} ${n.pinned?'pinned':''}"><summary><div class="participant-notice-summary-main"><div class="notice-card-title">${esc(n.title||'大会からのお知らせ')}</div><div class="notice-tags"><span class="notice-tag audience">${esc(audienceLabel(n.audience))}</span><span class="notice-tag ${n.priority==='important'?'important':''}">${esc(priorityLabel(n.priority))}</span>${n.pinned?'<span class="notice-tag pinned">固定</span>':''}</div></div><div class="participant-notice-summary-side"><span>${esc(fmtNoticeTime(n.updatedAt||n.createdAt))}</span><b class="disclosure-mark">＋</b></div></summary><div class="participant-notice-body">${esc(n.body||'').replace(/\n/g,'<br>')}</div></details>`).join(''));
 }
 
 async function sha256(text){
@@ -392,6 +408,83 @@ async function refreshRemoteState(){
   if(error){console.warn('Supabase state read failed',error);return;}
   state=stateFromRows(data);saveLocalSnapshot();renderCurrent();
 }
+// Public-page refresh: realtime remains the primary source; a pull or button reads a fresh snapshot.
+const PUBLIC_REFRESH_SCREENS=new Set(['top','participant','participant-flow']);
+let publicRefreshTask=null,publicRefreshEpoch=0;
+function canPublicRefresh(){return PUBLIC_REFRESH_SCREENS.has(currentScreen)&&!currentSession;}
+function updatePublicRefreshAvailability(){document.documentElement.classList.toggle('public-refresh-enabled',canPublicRefresh());}
+async function fetchPublicSnapshot(){
+  if(!canPublicRefresh())return 'cancelled';
+  if(!supabaseMode||!supabaseReady||!sb){
+    if(window.EKIDEN_SUPABASE_CONFIG?.url&&window.EKIDEN_SUPABASE_CONFIG?.publishableKey)return 'error';
+    state=loadLocalState();renderCurrent();return 'local';
+  }
+  const epoch=publicRefreshEpoch;
+  const stillPublic=()=>canPublicRefresh()&&epoch===publicRefreshEpoch;
+  // If a realtime event arrives during the read, retry rather than overwrite a newer state.
+  for(let attempt=0;attempt<3;attempt++){
+    const rev=publicStateRevision,rows=[];
+    for(let offset=0;;offset+=500){
+      const {data,error}=await sb.from('ekiden_kv').select('path,value').order('path').range(offset,offset+499);
+      if(!stillPublic())return 'cancelled';
+      if(error||!Array.isArray(data)){console.warn('Public refresh failed',error);return 'error';}
+      rows.push(...data);if(data.length<500)break;
+    }
+    if(rev!==publicStateRevision)continue;
+    state=stateFromRows(rows);saveLocalSnapshot();renderCurrent();return 'ok';
+  }
+  return 'busy';
+}
+function requestPublicRefresh(){
+  if(!canPublicRefresh())return Promise.resolve('cancelled');
+  if(!publicRefreshTask){
+    publicRefreshTask=fetchPublicSnapshot().catch(err=>{console.warn('Public refresh failed',err);return 'error';}).finally(()=>{publicRefreshTask=null;});
+  }
+  return publicRefreshTask;
+}
+let pullIndicatorTimer=null;
+function showPullIndicator(text,visible=true){
+  clearTimeout(pullIndicatorTimer);
+  const el=document.getElementById('pullRefreshIndicator');if(!el)return;
+  el.textContent=text;el.classList.toggle('hidden',!visible);
+}
+let manualPublicRefreshBusy=false;
+async function manualPublicRefresh(){
+  if(manualPublicRefreshBusy||!canPublicRefresh())return;
+  manualPublicRefreshBusy=true;showPullIndicator('↻ 更新中…');
+  const buttons=[...document.querySelectorAll('[data-public-refresh]')];buttons.forEach(b=>b.disabled=true);
+  try{
+    const result=await requestPublicRefresh();
+    if(!canPublicRefresh()||result==='cancelled'){showPullIndicator('',false);return;}
+    const text={ok:'✓ 最新情報に更新しました',local:'✓ 端末内の情報を更新しました（ローカル）',busy:'自動同期中です。もう一度お試しください',error:'更新できません。通信状態を確認してください'}[result];
+    showPullIndicator(text||'更新できませんでした');
+    pullIndicatorTimer=setTimeout(()=>showPullIndicator('',false),2200);
+  }finally{manualPublicRefreshBusy=false;buttons.forEach(b=>b.disabled=false);}
+}
+function bindPublicRefresh(){
+  document.querySelectorAll('[data-public-refresh]').forEach(b=>b.addEventListener('click',manualPublicRefresh));
+  let touch=null;
+  const atTop=()=>Math.max(window.scrollY||0,document.documentElement.scrollTop||0,document.body.scrollTop||0)<=1;
+  const reset=()=>{touch=null;if(!manualPublicRefreshBusy)showPullIndicator('',false);};
+  document.addEventListener('touchstart',e=>{
+    if(!canPublicRefresh()||manualPublicRefreshBusy||!atTop()||e.touches.length!==1||e.target.closest('button,input,select,textarea,a,[contenteditable]')){touch=null;return;}
+    const t=e.touches[0];touch={x:t.clientX,y:t.clientY,armed:false};
+  },{passive:true});
+  document.addEventListener('touchmove',e=>{
+    if(!touch)return;
+    if(!canPublicRefresh()||e.touches.length!==1||!atTop()){reset();return;}
+    const t=e.touches[0],dx=t.clientX-touch.x,dy=t.clientY-touch.y;
+    if(dy< -8||Math.abs(dx)>Math.max(18,dy)){reset();return;}
+    if(dy>0&&e.cancelable)e.preventDefault();
+    touch.armed=dy>=72;
+    if(dy>=18)showPullIndicator(touch.armed?'指を離して更新':'↓ 下に引いて更新');else showPullIndicator('',false);
+  },{passive:false});
+  document.addEventListener('touchend',()=>{if(!touch)return;const armed=touch.armed;reset();if(armed)manualPublicRefresh();},{passive:true});
+  document.addEventListener('touchcancel',reset,{passive:true});
+  window.addEventListener('online',()=>{if(canPublicRefresh())requestPublicRefresh();});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&canPublicRefresh())requestPublicRefresh();});
+  updatePublicRefreshAvailability();
+}
 async function syncServerTime(){
   if(!supabaseReady||!sb)return;
   try{const before=Date.now();const {data,error}=await sb.rpc('ekiden_server_time_ms');const after=Date.now();if(error)throw error;serverOffsetMs=Number(data)-Math.round((before+after)/2);renderSyncStatus();}catch(err){console.warn('Supabase time sync failed',err);}
@@ -429,13 +522,13 @@ async function initSupabase(){
     supabaseUserId=session?.user?.id||null;supabaseReady=true;supabaseConnected=true;
     await syncServerTime();await refreshRemoteState();
     realtimeChannel=sb.channel('ekiden-kv-changes').on('postgres_changes',{event:'*',schema:'public',table:'ekiden_kv'},payload=>{
-      const row=payload.new||payload.old;if(!row?.path)return;const beforeEvent=currentEventId();
+      const row=payload.eventType==='DELETE'?payload.old:payload.new;if(!row?.path)return;publicStateRevision++;const beforeEvent=currentEventId();
       if(payload.eventType==='DELETE')removeByPath(state,row.path);else setByPath(state,row.path,row.value);
       if(row.path==='meta'&&currentEventId()!==beforeEvent&&currentSession&&currentSession.role!=='admin'){
         currentSession=null;currentOperator=null;currentTeamNo=null;clearInterval(heartbeatTimer);go('top');toast('大会が切り替わりました。必要に応じて再ログインしてください');
       }
       saveLocalSnapshot();renderCurrent();
-    }).subscribe(status=>{supabaseConnected=status==='SUBSCRIBED';renderSyncStatus();if(supabaseConnected)flushQueue();});
+    }).subscribe(status=>{supabaseConnected=status==='SUBSCRIBED';renderSyncStatus();if(supabaseConnected){flushQueue();if(canPublicRefresh())requestPublicRefresh();}});
     serverTimeTimer=setInterval(syncServerTime,60000);renderSyncStatus();flushQueue();
   }catch(err){console.error(err);supabaseMode=false;supabaseReady=false;supabaseConnected=false;toast('Supabase接続に失敗。ローカルモードで続行します');renderSyncStatus();}
 }
@@ -456,12 +549,14 @@ function go(name){
   const loginTab=name==='team-login'?'team':name==='timer-login'?'official':null;
   if(name==='team-login')name='timer-login';
   if(name==='team-setup')teamSetupRenderKey='';
-  currentScreen=name; screens.forEach(s=>s.classList.toggle('active',s.id===`screen-${name}`));
+  if(!PUBLIC_REFRESH_SCREENS.has(name))publicRefreshEpoch++;
+  currentScreen=name; updatePublicRefreshAvailability();if(!canPublicRefresh())showPullIndicator('',false); screens.forEach(s=>s.classList.toggle('active',s.id===`screen-${name}`));
   document.getElementById('appTopbar').classList.toggle('hidden',name==='top');
   const titles={'entry':'参加申込','entry-complete':'申込完了','funrun-entry':'ファンラン受付','funrun-complete':'ファンラン受付完了','admin-login':'管理者ログイン','timer-login':'計測係ログイン','admin':'管理者画面','timer':'運営計測','team-setup':'チーム出走登録','team-timer':'チーム参考計測','participant':'参加者・閲覧画面','participant-flow':'大会当日の流れ','team-detail':'チーム詳細・編集'};
   document.getElementById('topbarTitle').textContent=titles[name]||'駅伝大会運営システム';
   if(loginTab)selectLoginTab(loginTab);
   renderCurrent(); window.scrollTo({top:0,behavior:'smooth'});
+  if(canPublicRefresh()&&supabaseReady)requestPublicRefresh();
 }
 function renderCurrent(){
   renderSyncStatus();
@@ -1887,12 +1982,12 @@ function renderParticipant(){
   renderParticipantNotices();renderParticipantFormalResults();
   const ranking=teamList().filter(isTeamReadyForRace).map(t=>({team:t,legs:teamProgress(t.teamNo),total:teamTotal(t.teamNo),passes:passesForTeam(t.teamNo)})).sort((a,b)=>b.legs-a.legs||((a.total??Infinity)-(b.total??Infinity))||naturalCompare(a.team.teamNo,b.team.teamNo));
   const el=document.getElementById('participantTeamList'); if(!el)return;
-  if(!ranking.length){el.innerHTML='<div class="empty-state">出走準備完了のチームはまだありません。</div>';return;}
-  el.innerHTML=ranking.map((r,i)=>{
+  if(!ranking.length){updateParticipantDisclosureList(el,'<div class="empty-state">出走準備完了のチームはまだありません。</div>');return;}
+  updateParticipantDisclosureList(el,ranking.map((r,i)=>{
     const progress=r.legs===0?'未通過':r.legs>=getLegCount()?'FINISH':`第${r.legs}区間`;
     const records=r.passes.length?r.passes.map(p=>{const runner=runnerFor(p.teamNo,p.leg)||{};return `<div class="team-record-row"><span class="record-leg">${esc(legLabel(p.leg))}</span><span class="record-runner">${esc(runner.name||'走者未登録')}</span><span class="record-lap">${fmtClock(lapTime(p))}</span><span class="record-total">累積 ${state.meta.startAt?fmtClock(p.officialAt-state.meta.startAt):'--:--'}</span></div>`;}).join(''):'<div class="team-record-empty">まだ通過記録はありません。</div>';
-    return `<details class="participant-team-item" style="--team-color:${teamColor(r.team.teamNo)}"><summary><div class="team-rank-badge">${i+1}<small>位</small></div><div class="team-summary-name"><strong>${teamColorMark(r.team.teamNo)}${esc(r.team.teamName)}</strong><span>チーム ${esc(r.team.teamNo)}</span></div><div class="team-summary-progress"><span>${progress}</span><strong>${r.total!=null?fmtClock(r.total):'--:--'}</strong></div><b class="disclosure-mark">＋</b></summary><div class="team-record-body">${records}</div></details>`;
-  }).join('');
+    return `<details data-disclosure-id="${esc(r.team.teamNo)}" class="participant-team-item" style="--team-color:${teamColor(r.team.teamNo)}"><summary><div class="team-rank-badge">${i+1}<small>位</small></div><div class="team-summary-name"><strong>${teamColorMark(r.team.teamNo)}${esc(r.team.teamName)}</strong><span>チーム ${esc(r.team.teamNo)}</span></div><div class="team-summary-progress"><span>${progress}</span><strong>${r.total!=null?fmtClock(r.total):'--:--'}</strong></div><b class="disclosure-mark">＋</b></summary><div class="team-record-body">${records}</div></details>`;
+  }).join(''));
 }
 
 
@@ -2019,11 +2114,11 @@ function downloadText(text,name,type){const a=document.createElement('a');a.href
 function renderElapsed(){
   const end=state.meta.raceStatus==='finished'&&state.meta.finishAt?state.meta.finishAt:syncedNow();const v=state.meta.startAt?fmtClock(Math.max(0,end-state.meta.startAt)):'00:00:00.00';const a=document.getElementById('elapsedClock'),b=document.getElementById('teamElapsedClock');if(a)a.textContent=v;if(b)b.textContent=v;
 }
-setInterval(()=>{renderElapsed();if(currentScreen==='participant')renderParticipant();},250);
+setInterval(renderElapsed,250);
 window.addEventListener('storage',e=>{if(supabaseMode)return;if(e.key===STORAGE_KEY){state=loadLocalState();renderCurrent();}});
 window.addEventListener('beforeunload',()=>{});
 
-renderElapsed();renderSyncStatus();initSupabase();
+bindPublicRefresh();renderElapsed();renderSyncStatus();initSupabase();
 const initialParams=new URLSearchParams(location.search),initialScreen=initialParams.get('screen');if(initialScreen==='participant-flow')go('participant-flow');else if(initialScreen==='entry')go('entry');else if(initialScreen==='funrun')go('funrun-entry');else if(initialScreen==='timer-login'){go(initialParams.get('role')==='team'?'team-login':'timer-login');}else renderTopStatus();
 
 

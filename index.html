@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.12" />
+  <link rel="stylesheet" href="styles.css?v=1.1.13" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -44,6 +44,7 @@
           </div>
         </div>
 
+        <div class="public-refresh-tools"><span>自動同期／画面上端から下に引いて更新</span><button type="button" class="public-refresh-btn" data-public-refresh>↻ 最新情報に更新</button></div>
         <section id="topImportantSection" class="top-important hidden" aria-labelledby="topImportantTitle">
           <div class="top-important-head"><div><small>IMPORTANT</small><strong id="topImportantTitle">重要なお知らせ</strong></div><button class="top-important-link" data-go="participant">すべて見る ›</button></div>
           <div id="topImportantNotices" class="top-important-list"></div>
@@ -87,7 +88,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.12 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.13 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -664,8 +665,8 @@
       </section>
 
       <!-- PARTICIPANT -->
-      <section id="screen-participant-flow" class="screen participant-screen"><div id="participantFlowContent"></div><div class="day-flow-actions"><button class="primary-btn" type="button" data-go="team-login">チーム出走登録へ</button><button class="secondary-btn" type="button" data-go="participant">お知らせ・記録を見る</button><button class="secondary-btn" type="button" data-print-participant-flow>印刷・PDF保存</button></div></section>
-      <section id="screen-participant" class="screen participant-screen"><button class="flow-entry-btn" type="button" data-go="participant-flow">📍 大会当日の流れ<small>受付・くじ引き・チーム登録から解散まで</small></button>
+      <section id="screen-participant-flow" class="screen participant-screen"><div class="public-refresh-tools"><span>自動同期／画面上端から下に引いて更新</span><button type="button" class="public-refresh-btn" data-public-refresh>↻ 最新情報に更新</button></div><div id="participantFlowContent"></div><div class="day-flow-actions"><button class="primary-btn" type="button" data-go="team-login">チーム出走登録へ</button><button class="secondary-btn" type="button" data-go="participant">お知らせ・記録を見る</button><button class="secondary-btn" type="button" data-print-participant-flow>印刷・PDF保存</button></div></section>
+      <section id="screen-participant" class="screen participant-screen"><div class="public-refresh-tools"><span>自動同期／画面上端から下に引いて更新</span><button type="button" class="public-refresh-btn" data-public-refresh>↻ 最新情報に更新</button></div><button class="flow-entry-btn" type="button" data-go="participant-flow">📍 大会当日の流れ<small>受付・くじ引き・チーム登録から解散まで</small></button>
         <article class="panel notice-panel participant-section">
           <div class="participant-section-head">
             <div><small>INFORMATION</small><h2>お知らせ</h2></div>
@@ -705,6 +706,7 @@
       </section>
     </main>
 
+    <div id="pullRefreshIndicator" class="pull-refresh-indicator hidden" role="status" aria-live="polite"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
@@ -712,6 +714,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.12"></script>
+  <script type="module" src="app.js?v=1.1.13"></script>
 </body>
 </html>
