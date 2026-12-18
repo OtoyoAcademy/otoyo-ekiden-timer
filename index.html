@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.18" />
+  <link rel="stylesheet" href="styles.css?v=1.1.19" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -96,7 +96,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.18 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.19 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -527,7 +527,7 @@
           <article class="panel wide dayprep-panel admin-tab-panel" data-admin-category="dayprep">
             <div class="panel-heading"><div><h2>③ 出走準備・本部承認</h2><p class="hint">各チームが提出したら、正式チーム用紙を印刷して配布します。チーム全員が内容を確認し、本部へ確認完了を伝えたら「配布・確認完了（承認）」を押します。出走準備完了となり、計測係画面に表示されます。</p></div><button class="secondary-btn" id="printParticipantFlowBtn" type="button">参加者向け大会フロー A4</button></div>
             <div class="readiness-legend"><span>編成済</span><span>入力中</span><span>提出済</span><span class="ready">出走準備完了</span></div>
-            <div class="action-row wrap"><button class="secondary-btn" id="printAllFormalTeamsBtn" type="button" disabled>提出済・承認済の正式チーム用紙を一括印刷</button></div><div id="teamSetupStatusList" class="table-wrap"></div>
+            <div class="action-row wrap"><button class="primary-btn" id="printAllTeamRunOrderBtn" type="button" disabled>全チームの出走順一覧（PDF・印刷）</button><button class="secondary-btn" id="printAllFormalTeamsBtn" type="button" disabled>提出済・承認済の正式チーム用紙を一括印刷</button></div><p class="hint">出走順一覧は1チームA4・1ページ。承認前も現在の登録内容で出力できます。個別出力は各チームの「出走順PDF」から。</p><div id="teamSetupStatusList" class="table-wrap"></div>
           </article>
 
           <article class="panel wide admin-tab-panel" data-admin-category="notices">
@@ -745,6 +745,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.18"></script>
+  <script type="module" src="app.js?v=1.1.19"></script>
 </body>
 </html>
