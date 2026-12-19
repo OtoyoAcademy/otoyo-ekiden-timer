@@ -204,3 +204,6 @@ html.public-refresh-enabled{overscroll-behavior-y:contain}
 .timer-correction-row{padding:7px 0;border-bottom:1px solid #dce6ec}
 .timer-correction-actions select{min-width:0;max-width:100%;flex:1;padding:7px;border:1px solid #c5d6df;border-radius:8px;background:white}
 .timer-correction-actions .tiny-btn,.timing-review-actions .tiny-btn{min-height:40px;font-size:12px}
+
+/* v1.1.21 証書発行前チェック・推定補正 */
+.certificate-check{margin:16px 0 10px;border:1px solid #cbdde5;border-radius:14px;padding:14px;background:#f3f8fa;color:#18364d}.certificate-check.has-warnings{border-color:#e7ba66;background:#fff8e9}.certificate-check-heading{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}.certificate-check-heading small{color:#526579}.certificate-check-list{margin:10px 0;padding-left:22px;font-size:.9rem;line-height:1.65}.certificate-check p{margin:8px 0}.certificate-check .secondary-btn{margin-top:4px}.estimate-chip{display:inline-block;font-size:.75rem;background:#fff2d8;color:#875010;border:1px solid #e8c98c;border-radius:6px;padding:2px 5px;white-space:nowrap}.pass-edit-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:125px}
