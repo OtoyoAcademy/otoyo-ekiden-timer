@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.21" />
+  <link rel="stylesheet" href="styles.css?v=1.1.22" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -96,7 +96,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.21 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.22 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -556,7 +556,7 @@
           <article class="panel wide admin-tab-panel" data-admin-category="timing">
             <div class="panel-heading"><h2>正式通過記録</h2><div class="action-row wrap"><button class="primary-btn" id="exportRecordExcelBtn" type="button">計測記録Excel出力</button><button class="text-btn" id="exportResultsBtn">結果CSV出力</button></div></div>
             <p class="hint">3名計測＝中央値、2名計測＝平均。新大会では1名計測・短すぎる記録は確認待ちとなります。旧大会は従来集計を維持します。計測人数と最大差も残します。「推定として修正」で時刻を補正すると、この区間と次の区間の個人記録証に注記を付けます。すでに時刻修正した場合は「推定注記を付ける」で時刻を変えずに設定できます。Excelは端末が取得済みの記録を保存します。通信復旧・全端末の同期後に最終版を再出力してください。</p>
-            <div class="timing-review-panel"><h3>確認待ち・異常計測</h3><div id="adminTimingReview"></div></div><div id="adminPassLog" class="table-wrap"></div>
+            <div class="timing-review-panel"><h3>確認待ち・異常計測</h3><div id="adminTimingReview"></div></div><div class="certificate-check" id="adminPairTimeCheck"></div><div id="adminPassLog" class="table-wrap"></div>
           </article>
 
           <article class="panel wide admin-tab-panel" data-admin-category="timing">
@@ -747,6 +747,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.21"></script>
+  <script type="module" src="app.js?v=1.1.22"></script>
 </body>
 </html>
