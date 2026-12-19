@@ -193,3 +193,14 @@ html.public-refresh-enabled{overscroll-behavior-y:contain}
 .top-secondary-actions .flow-entry-btn,.top-secondary-actions .practice-launch{margin:0;min-height:48px;padding:10px 12px;font-size:14px;line-height:1.4}
 .top-admin-entry{justify-self:center;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:44px;min-width:128px;padding:8px 18px;border:1px solid #c5d6e3;border-radius:10px;background:#fff;color:#31526d;font-size:13px;font-weight:800}
 .top-secondary-actions button:focus-visible{outline:3px solid #1686e8;outline-offset:3px}
+
+/* v1.1.20: timing safety, stable buttons and recoverable quick corrections */
+.timer-team-hint{display:block;min-height:1.15em;font-size:10px;font-weight:800;line-height:1.15;margin-top:3px;overflow-wrap:anywhere}
+.timing-review-panel{margin:12px 0;border:1px solid #e5ca92;border-radius:14px;background:#fffdf7;padding:12px;color:#18364d}
+.timing-review-panel h3{margin:0 0 8px}
+.timing-review-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #e8dfcb;flex-wrap:wrap}
+.timing-review-row small{display:block;color:#87551e;font-size:12px;margin-top:4px;overflow-wrap:anywhere}
+.timing-review-actions,.timer-correction-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.timer-correction-row{padding:7px 0;border-bottom:1px solid #dce6ec}
+.timer-correction-actions select{min-width:0;max-width:100%;flex:1;padding:7px;border:1px solid #c5d6df;border-radius:8px;background:white}
+.timer-correction-actions .tiny-btn,.timing-review-actions .tiny-btn{min-height:40px;font-size:12px}

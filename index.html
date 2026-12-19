@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.19" />
+  <link rel="stylesheet" href="styles.css?v=1.1.20" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -96,7 +96,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.19 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.20 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -554,13 +554,13 @@
 
           <article class="panel wide admin-tab-panel" data-admin-category="timing">
             <div class="panel-heading"><h2>正式通過記録</h2><div class="action-row wrap"><button class="primary-btn" id="exportRecordExcelBtn" type="button">計測記録Excel出力</button><button class="text-btn" id="exportResultsBtn">結果CSV出力</button></div></div>
-            <p class="hint">3名計測＝中央値、2名計測＝平均、1名計測＝その値。計測人数と最大差も残します。Excelは端末が取得済みの記録を保存します。通信復旧・全端末の同期後に最終版を再出力してください。</p>
-            <div id="adminPassLog" class="table-wrap"></div>
+            <p class="hint">3名計測＝中央値、2名計測＝平均。新大会では1名計測・短すぎる記録は確認待ちとなります。旧大会は従来集計を維持します。計測人数と最大差も残します。Excelは端末が取得済みの記録を保存します。通信復旧・全端末の同期後に最終版を再出力してください。</p>
+            <div class="timing-review-panel"><h3>確認待ち・異常計測</h3><div id="adminTimingReview"></div></div><div id="adminPassLog" class="table-wrap"></div>
           </article>
 
           <article class="panel wide admin-tab-panel" data-admin-category="timing">
             <div class="panel-heading"><h2>運営側 生計測ログ</h2><span class="mini-badge">誤入力修正</span></div>
-            <p class="hint">間違ったチーム番号を押した場合は、ここでチーム変更または削除できます。</p>
+            <p class="hint">間違ったチームを押した記録は、時刻を維持してチーム変更できます。取消済みも記録を保管し、復元できます。</p><label>表示チーム <select id="rawMeasurementTeamFilter"><option value="">全チーム</option></select></label>
             <div id="rawOfficialLog" class="table-wrap"></div>
           </article>
 
@@ -674,9 +674,10 @@
         </div>
         <div class="timer-note" id="timerNote">管理者が一斉スタートを押すと計測できます。</div>
         <div id="teamButtons" class="team-buttons"></div>
+        <article class="panel timing-review-panel"><div class="panel-heading"><h2>確認待ち・異常計測</h2></div><div id="operatorTimingReview"></div></article>
         <div class="timer-bottom-grid">
           <article class="panel log-panel"><div class="panel-heading"><h2>最近の計測</h2><span id="operatorRecordCount">0件</span></div><div id="timerLog"></div></article>
-          <article class="panel"><div class="panel-heading"><h2>直前操作</h2></div><button class="danger-btn full" id="undoBtn" disabled>↶ 直前の記録を取消</button><button class="secondary-btn full gap-top" id="timerLogoutBtn">ログアウト</button><p class="hint">同じチームを3人が押した場合は中央値を正式通過時刻にします。</p></article>
+          <article class="panel"><div class="panel-heading"><h2>直前操作</h2></div><button class="danger-btn full" id="undoBtn" disabled>↶ 直前の記録を取消</button><button class="secondary-btn full gap-top" id="timerLogoutBtn">ログアウト</button><p class="hint">新大会では2人以上で通常通過を確定。1人のみ・異常に短い記録は確認待ちです。</p></article>
         </div>
       </section>
 
@@ -745,6 +746,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.19"></script>
+  <script type="module" src="app.js?v=1.1.20"></script>
 </body>
 </html>
