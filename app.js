@@ -11,7 +11,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234' };
-const APP_VERSION='1.1.22';
+const APP_VERSION='1.1.23';
 const weakRolePin=code=>!/^\d{4}$/.test(code)||code==='1234'||/^(\d)\1{3}$/.test(code);
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
@@ -276,7 +276,133 @@ function normalizeAgeGroup(value,age){
   if(v==='一般'){if(Number.isFinite(a)&&a>0)return a<=29?'一般（～29歳）':'一般（30歳～）';return '一般（30歳～）';}
   return v;
 }
-function runnerFor(teamNo,leg){const t=getTeam(teamNo);return t?.runners?.find(r=>Number(r.leg)===Number(leg));}
+// Actual runner corrections are tied to this race start; the submitted order
+// and raw tap records remain unchanged.
+function actualCorrectionsFor(t){
+  return state.meta?.raceStatus==='finished'&&state.meta?.startAt!=null&&t?.actualRunnerRaceStartAt===state.meta.startAt?(t.actualRunnerCorrections||{}):{};
+}
+function plannedRunnerFor(teamNo,leg){return getTeam(teamNo)?.runners?.find(r=>Number(r.leg)===Number(leg));}
+function runnerFor(teamNo,leg){const t=getTeam(teamNo);return actualCorrectionsFor(t)[String(leg)]?.runner||plannedRunnerFor(teamNo,leg);}
+function actualRunnerIdentity(t,r){
+  if(!r?.name)return '';
+  const id=certificateRunnerId(t,r);
+  return id?'id:'+id:'legacy:'+certificateRunnerName(r.name);
+}
+function actualRunnerValue(r,leg,t){
+  const v={leg:Number(leg),name:certificateRunnerName(r?.name),sex:normalizeSex(r?.sex),ageGroup:normalizeAgeGroup(r?.ageGroup,r?.age)||''};
+  const id=certificateRunnerId(t,r);if(id)v.participantId=id;
+  return v;
+}
+function actualRunnerOptions(t){
+  const items=new Map();
+  const add=(r,source)=>{
+    if(!r?.name)return;
+    const key=actualRunnerIdentity(t,r);if(!key||items.has(key))return;
+    items.set(key,{key,runner:actualRunnerValue(r,0,t),source});
+  };
+  // Prefer the team's submitted runner snapshot and official member IDs.
+  (t.runners||[]).forEach(r=>add(r,'予定走者'));
+  (t.members||[]).forEach(m=>add({...m,participantId:m.id},'チームメンバー'));
+  Object.values(actualCorrectionsFor(t)).forEach(v=>add(v.runner,'訂正済みの走者'));
+  if(t.actualRunnerRaceStartAt===state.meta?.startAt)(t.actualRunnerPool||[]).forEach(r=>add(r,'追加代走者'));
+  Object.values(state.participants||{}).forEach(p=>{if(p?.id&&p.name)add({...p,participantId:p.id},'名簿'+(p.teamNo?'・チーム'+p.teamNo:''));});
+  return [...items.values()].sort((a,b)=>naturalCompare(a.runner.name,b.runner.name)||naturalCompare(a.key,b.key));
+}
+function actualReviewSignature(t){
+  return JSON.stringify([currentEventId(),state.meta?.raceStatus,state.meta?.startAt,getLegCount(),t?.runners||[],actualCorrectionsFor(t),actualRunnerOptions(t),passesForTeam(t.teamNo).map(p=>[p.leg,p.eventId,p.officialAt])]);
+}
+let actualRunnerDraft=null,actualRunnerTeamNo='';
+function makeActualRunnerDraft(t){
+  return {teamNo:String(t.teamNo),eventId:currentEventId(),signature:actualReviewSignature(t),choices:{},newRunners:[]};
+}
+function hasActualRunnerChanges(){return !!(actualRunnerDraft&&actualRunnerDraft.eventId===currentEventId()&&(Object.keys(actualRunnerDraft.choices).length||actualRunnerDraft.newRunners.length));}
+function confirmSavedActualRunners(){if(!hasActualRunnerChanges())return true;toast('実走者の訂正に未保存の変更があります。保存または変更を破棄してください');return false;}
+function actualRunnerDraftOptions(t,draft){
+  return [...actualRunnerOptions(t),...draft.newRunners.map(r=>({key:'id:'+r.participantId,runner:r,source:'新規代走者'}))];
+}
+function actualEditorState(){
+  const t=getTeam(actualRunnerTeamNo),d=actualRunnerDraft;
+  return {t,d,stale:!t||!d||d.eventId!==currentEventId()||d.signature!==actualReviewSignature(t)};
+}
+function actualRunnerOptionText(o){const r=o.runner;return r.name+'（'+[r.sex,r.ageGroup||'区分未設定',o.source].filter(Boolean).join('・')+'）';}
+function renderActualRunnerEditor(force=false){
+  const el=document.getElementById('actualRunnerEditor');if(!el)return;
+  if(state.meta?.raceStatus!=='finished'||currentSession?.role!=='admin'){
+    actualRunnerDraft=null;actualRunnerTeamNo='';el.innerHTML='<p class="hint">競技終了後に、実際に走った選手を訂正できます。競技中の変更は紙に控えておいてください。</p>';el.dataset.renderSig='';return;
+  }
+  const teams=teamList();
+  if(!teams.length){el.innerHTML='<p class="hint">登録済みのチームがありません。</p>';return;}
+  if(!getTeam(actualRunnerTeamNo))actualRunnerTeamNo=String(teams[0].teamNo);
+  if(!actualRunnerDraft||actualRunnerDraft.eventId!==currentEventId()||actualRunnerDraft.teamNo!==String(actualRunnerTeamNo))actualRunnerDraft=makeActualRunnerDraft(getTeam(actualRunnerTeamNo));
+  const {t,d,stale}=actualEditorState();
+  if(stale&&!hasActualRunnerChanges()){actualRunnerDraft=makeActualRunnerDraft(t);return renderActualRunnerEditor(true);}
+  const options=actualRunnerDraftOptions(t,d),passes=passesForTeam(t.teamNo),passed=new Map(passes.map(p=>[p.leg,p]));
+  const saved=actualCorrectionsFor(t);
+  const sig=JSON.stringify([d.signature,stale,d.choices,d.newRunners,teams.map(t=>[t.teamNo,t.teamName]),!!state.awards?.formalResultsPublished,!!state.awards?.individualAwardsPublished]);
+  if(!force&&el.dataset.renderSig===sig)return;el.dataset.renderSig=sig;
+  const rows=Array.from({length:getLegCount()},(_,i)=>{
+    const leg=i+1,p=passed.get(leg),planned=plannedRunnerFor(t.teamNo,leg),current=runnerFor(t.teamNo,leg);
+    const currentKey=saved[leg]?'keep':'planned',choice=d.choices[leg]??currentKey;
+    const defaultOptions=(saved[leg]?`<option value="keep" ${choice==='keep'?'selected':''}>保存済みの実走者（${esc(current?.name||'未設定')}）</option>`:'')+`<option value="planned" ${choice==='planned'?'selected':''}>予定走者（${esc(planned?.name||'未登録')}）</option>`;
+    return `<tr><th>第${leg}区間</th><td>${esc(planned?.name||'未登録')}</td><td>${esc(current?.name||'未登録')}${saved[leg]?'<small class="estimate-chip">訂正済み</small>':''}</td><td>${p?fmtClock(lapTime(p)):'未計測'}</td><td><select data-actual-leg="${leg}" ${!p||stale?'disabled':''} aria-label="第${leg}区間の実走者">${defaultOptions}${options.map(o=>`<option value="${esc(o.key)}" ${choice===o.key?'selected':''}>${esc(actualRunnerOptionText(o))}</option>`).join('')}</select></td></tr>`;
+  }).join('');
+  el.innerHTML=`<div class="actual-team-selector"><label>訂正するチーム<select id="actualRunnerTeamSelect">${teams.map(x=>`<option value="${esc(x.teamNo)}" ${String(x.teamNo)===String(t.teamNo)?'selected':''}>${esc(x.teamNo)} ${esc(x.teamName)}</option>`).join('')}</select></label><span class="mini-badge">${Object.keys(saved).length}区間 訂正済み</span></div>
+    ${stale?'<p class="warning-box">他の端末または計測記録の変更を検出しました。再読み込みして選び直してください。</p>':''}
+    ${state.awards?.formalResultsPublished||state.awards?.individualAwardsPublished?'<p class="warning-box">結果は公開済みです。訂正すると公開中の結果にも反映されます。発行済みの記録証・表彰状は再発行してください。</p>':''}
+    <div class="table-wrap"><table class="data-table actual-runner-table"><thead><tr><th>区間</th><th>予定走者</th><th>保存済み実走者</th><th>タイム</th><th>今回の訂正</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="actual-new-runner"><strong>名簿にない代走者を追加</strong><div class="actual-new-fields"><input id="actualNewName" maxlength="60" placeholder="氏名（必須）" aria-label="代走者氏名"><select id="actualNewSex" aria-label="性別"><option value="">性別 未設定</option><option>男</option><option>女</option></select><select id="actualNewAge" aria-label="年齢区分"><option value="">年齢区分 未設定</option>${AGE_GROUPS.map(g=>`<option value="${esc(g)}">${esc(g)}</option>`).join('')}</select><button class="secondary-btn" type="button" data-add-actual-runner ${stale?'disabled':''}>選択肢に追加</button></div><small>追加後、上の該当区間でその選手を選択してください。同じ選手は複数区間で選べます。</small></div>
+    <div class="action-row wrap"><button class="primary-btn" data-save-actual type="button" ${stale||!Object.keys(d.choices).length?'disabled':''}>実走者の訂正を保存</button><button class="secondary-btn" data-reset-actual type="button">変更を破棄・再読み込み</button><span class="hint">${hasActualRunnerChanges()?'未保存の変更があります':'予定走順・タイムは保持します'}</span></div>`;
+  el.querySelector('#actualRunnerTeamSelect').addEventListener('change',e=>{
+    if(hasActualRunnerChanges()&&!confirm('未保存の実走者訂正を破棄してチームを切り替えますか？')){e.target.value=actualRunnerTeamNo;return;}
+    actualRunnerTeamNo=e.target.value;actualRunnerDraft=makeActualRunnerDraft(getTeam(actualRunnerTeamNo));renderActualRunnerEditor(true);
+  });
+  el.querySelectorAll('[data-actual-leg]').forEach(select=>select.addEventListener('change',()=>{
+    const leg=select.dataset.actualLeg,base=saved[leg]?'keep':'planned';
+    if(select.value===base)delete d.choices[leg];else d.choices[leg]=select.value;
+    el.querySelector('[data-save-actual]').disabled=!Object.keys(d.choices).length||stale;
+    el.dataset.renderSig=JSON.stringify([d.signature,stale,d.choices,d.newRunners,teams.map(t=>[t.teamNo,t.teamName]),!!state.awards?.formalResultsPublished,!!state.awards?.individualAwardsPublished]);
+    const hint=el.querySelector('[data-save-actual]').parentElement.querySelector('.hint');if(hint)hint.textContent=hasActualRunnerChanges()?'未保存の変更があります':'予定走順・タイムは保持します';
+  }));
+  el.querySelector('[data-add-actual-runner]').addEventListener('click',()=>{
+    const name=certificateRunnerName(el.querySelector('#actualNewName').value);if(!name){toast('代走者の氏名を入力してください');return;}
+    if(options.some(o=>certificateRunnerName(o.runner.name)===name)&&!confirm('同名の選手が既に選択肢にいます。別人として追加しますか？同じ人なら既存の選択肢を使用してください。'))return;
+    d.newRunners.push({participantId:makeId('actual'),name,sex:normalizeSex(el.querySelector('#actualNewSex').value),ageGroup:el.querySelector('#actualNewAge').value});renderActualRunnerEditor(true);
+  });
+  el.querySelector('[data-save-actual]').addEventListener('click',()=>saveActualRunnerReview(d));
+  el.querySelector('[data-reset-actual]').addEventListener('click',()=>{if(hasActualRunnerChanges()&&!confirm('未保存の変更を破棄しますか？'))return;actualRunnerDraft=makeActualRunnerDraft(t);renderActualRunnerEditor(true);});
+}
+function buildActualRunnerCorrection(t,d){
+  const options=new Map(actualRunnerDraftOptions(t,d).map(o=>[o.key,o.runner])),recorded=new Set(passesForTeam(t.teamNo).map(p=>String(p.leg)));
+  const corrections=structuredClone(actualCorrectionsFor(t)),changes=[];
+  for(const [leg,choice] of Object.entries(d.choices)){
+    if(!recorded.has(leg))return null;
+    const before=runnerFor(t.teamNo,leg),planned=plannedRunnerFor(t.teamNo,leg);
+    if(choice==='keep')continue;
+    if(choice==='planned'){if(!corrections[leg])continue;delete corrections[leg];changes.push({leg,before:before?.name||'未登録',after:planned?.name||'未登録'});continue;}
+    const runner=options.get(choice);if(!runner?.name)return null;
+    const next=actualRunnerValue(runner,leg,t);
+    const prev=before?actualRunnerValue(before,leg,t):null;
+    if(JSON.stringify(next)===JSON.stringify(prev))continue;
+    if(planned&&JSON.stringify(next)===JSON.stringify(actualRunnerValue(planned,leg,t)))delete corrections[leg];
+    else corrections[leg]={runner:next,changedAt:syncedNow()};
+    changes.push({leg,before:before?.name||'未登録',after:next.name});
+  }
+  const used=new Set(Object.values(corrections).map(v=>v.runner?.participantId).filter(Boolean));
+  const pool=[...(t.actualRunnerRaceStartAt===state.meta?.startAt?t.actualRunnerPool||[]:[]),...d.newRunners.filter(r=>used.has(r.participantId))];
+  return {corrections,pool,changes};
+}
+function saveActualRunnerReview(d){
+  if(currentSession?.role!=='admin'||state.meta?.raceStatus!=='finished'||d!==actualRunnerDraft)return;
+  const t=getTeam(d.teamNo);if(!t||d.signature!==actualReviewSignature(t)){toast('記録が変更されました。再読み込みしてください');return;}
+  const result=buildActualRunnerCorrection(t,d);if(!result||!result.changes.length){toast('変更する区間を選んでください');return;}
+  const msg=result.changes.map(c=>'第'+c.leg+'区間 '+c.before+' → '+c.after).join('\n');
+  if(!confirm('実際に走った選手として保存しますか？\n'+msg+'\n予定走順と通過時刻は変更しません。表彰候補・個人記録証・Excelに反映されます。'+(state.awards?.formalResultsPublished||state.awards?.individualAwardsPublished?'\n公開済み結果にも反映されます。証書は再発行してください。':'')))return;
+  const latest=getTeam(d.teamNo);if(!latest||d.signature!==actualReviewSignature(latest)){toast('記録が更新されたため保存しませんでした');return;}
+  actualRunnerDraft=null;
+  queueWrite('teams',{...state.teams,[teamKey(t.teamNo)]:{...latest,actualRunnerRaceStartAt:state.meta.startAt,actualRunnerCorrections:result.corrections,actualRunnerPool:result.pool}});
+  actualRunnerTeamNo=String(t.teamNo);actualRunnerDraft=makeActualRunnerDraft(getTeam(t.teamNo));renderActualRunnerEditor(true);toast('実走者を訂正しました。記録・順位・証書に反映しました');
+}
+
 
 function audienceLabel(v){return ({all:'全体',participants:'参加者向け',ekiden:'駅伝参加チーム',funrun:'ファンラン'})[v]||'全体';}
 function priorityLabel(v){return v==='important'?'重要':'通常';}
@@ -729,7 +855,7 @@ async function claimLock(kind,id){
 }
 function startHeartbeat(){clearInterval(heartbeatTimer);heartbeatTimer=setInterval(async()=>{if(!currentSession||!['operator','team'].includes(currentSession.role))return;const kind=currentSession.role==='operator'?'operators':'teams';if(supabaseMode&&supabaseReady)await sb.rpc('ekiden_claim_lock',{p_kind:kind,p_identifier:String(currentSession.id),p_device_id:DEVICE_ID});else queueWrite(`locks/${kind}/${currentSession.id}`,{deviceId:DEVICE_ID,lastSeen:syncedNow()});},HEARTBEAT_MS);}
 async function releaseCurrentLock(){
-  recordRankDraft=null;legacyCleanupReview=null;const cleanupList=document.getElementById('legacyCleanupList');if(cleanupList)cleanupList.innerHTML='';const cleanupSummary=document.getElementById('legacyCleanupSummary');if(cleanupSummary)cleanupSummary.textContent='';const cleanupBtn=document.getElementById('executeLegacyCleanupBtn');if(cleanupBtn)cleanupBtn.disabled=true;
+  actualRunnerDraft=null;actualRunnerTeamNo='';recordRankDraft=null;legacyCleanupReview=null;const cleanupList=document.getElementById('legacyCleanupList');if(cleanupList)cleanupList.innerHTML='';const cleanupSummary=document.getElementById('legacyCleanupSummary');if(cleanupSummary)cleanupSummary.textContent='';const cleanupBtn=document.getElementById('executeLegacyCleanupBtn');if(cleanupBtn)cleanupBtn.disabled=true;
   hideRoleCodes();
   clearInterval(heartbeatTimer);heartbeatTimer=null;
   if(currentSession&&['operator','team'].includes(currentSession.role)){const kind=currentSession.role==='operator'?'operators':'teams';if(supabaseMode&&supabaseReady)await sb.rpc('ekiden_release_lock',{p_kind:kind,p_identifier:String(currentSession.id),p_device_id:DEVICE_ID});else {const path=`locks/${kind}/${currentSession.id}`;const cur=kind==='operators'?state.locks.operators?.[currentSession.id]:state.locks.teams?.[currentSession.id];if(cur?.deviceId===DEVICE_ID)queueWrite(path,null,true);}}
@@ -907,6 +1033,7 @@ function pairProposalSummary(pair){
     '第'+pair.left.p.leg+'区間の正式通過時刻 '+recordExcelStamp(pair.left.p.officialAt)+' → '+recordExcelStamp(pair.propose.at)+' JST'].join('\n');
 }
 function applyAdjacentTimingProposal(key,shownSignature){
+  if(!confirmSavedActualRunners())return;
   if(currentSession?.role!=='admin'){toast('管理者としてログインしてください');return;}
   let pair=certificateTimeCheck().pairs.find(p=>p.key===key);
   if(!pair||pair.signature!==shownSignature||!pair.propose||pair.applyBlocked){toast('記録または補正案が更新されました。もう一度確認してください');return;}
@@ -1021,7 +1148,7 @@ function personalBestRecords(){
   computedPasses().forEach(p=>{
     const runner=runnerFor(p.teamNo,p.leg)||{};const lap=lapTime(p);
     if(!runner.name||lap==null||lap<=0)return;
-    const personKey=runner.participantId?`participant::${runner.participantId}`:`${p.teamNo}::${String(runner.name).trim()}`;
+    const id=certificateRunnerId(getTeam(p.teamNo),runner),personKey=id?`participant::${id}`:`${p.teamNo}::${certificateRunnerName(runner.name)}`;
     const rec={personKey,teamNo:String(p.teamNo),teamName:p.teamName,leg:p.leg,name:runner.name,sex:normalizeSex(runner.sex),ageGroup:normalizeAgeGroup(runner.ageGroup,runner.age),age:runner.age??null,lap};
     if(!map.has(personKey)||lap<map.get(personKey).lap)map.set(personKey,rec);
   });
@@ -1167,7 +1294,7 @@ function certificateGuideZones(kind){
  const recipient=[33,90,144,22,'チーム名・敬称（下線を含む）'];
  if(kind==='teamAward'||kind==='teamRecordAward')return [title,[24,65,162,15,'順位・完走記録'],recipient,[27,123,156,17,'総合記録'],[28,149,154,48,'表彰本文（大会名を含む）'],...(kind==='teamRecordAward'?[[28,213,154,10,'総合記録が推定値の場合の注記']]:[]),...foot];
  if(kind==='individualAward')return [title,[24,65,162,18,'個人賞カテゴリー'],[33,90,144,22,'選手氏名・敬称（下線を含む）'],[27,112,156,10,'チーム名・区間'],[27,123,156,17,'記録'],[28,149,154,48,'表彰本文（大会名を含む）'],...foot];
- if(kind==='recordCertificate')return [[24,44,162,21,'タイトル（記録証）'],[27,71,156,12,'チーム名'],[33,86,144,24,'選手氏名・敬称'],[32,116,146,66,'全出走区間の記録表（区間・距離・タイム・選択した順位）'],[28,187,154,9,'推定補正がある場合の注記'],[28,205,154,27,'本文（大会名を含む）'],[30,234,150,11,'日付'],[40,246,144,26,'主催者・発行者・印（右側）']];
+ if(kind==='recordCertificate')return [[24,44,162,21,'タイトル（記録証）'],[27,71,156,12,'チーム名'],[33,86,144,24,'選手氏名・敬称'],[32,116,146,66,'全出走区間の記録表（区間・距離・タイム・選択した順位）'],[28,187,154,9,'推定補正がある場合の注記'],[28,201,154,31,'本文（年代別・ふりがなを含む）'],[30,234,150,11,'日付'],[40,246,144,26,'主催者・発行者・印（右側）']];
  if(kind==='funRunAward')return [[36,23,138,9,'英字見出し'],[24,33,162,23,'タイトル（がんばったで賞等）'],[27,66,156,15,'ファンラン名'],[32,89,146,24,'参加者氏名・敬称（下線を含む）'],[26,127,158,50,'本文'],[28,229,154,13,'日付'],[32,243,156,26,'主催者・発行者・印（右側）']];
  return [];
 }
@@ -1242,6 +1369,30 @@ function recordCertificateTableHtml(data,visibility=certificateConfig().recordRa
   const table=rows=>`<table class="record-leg-list"><colgroup>${weights.map(w=>`<col style="width:${(w/weightSum*100).toFixed(4)}%">`).join('')}</colgroup><thead><tr><th scope="col">${multipleTeams?'区間・組':'区間'}</th><th scope="col">距離</th><th scope="col">記録</th>${ranks.map(f=>`<th scope="col" title="${esc(f.label)}">${esc(f.short)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${esc(r.leg!=null?`第${r.leg}区間`:r.legLabel||'—')}${multipleTeams?`<small>（${esc(r.teamNo)}）</small>`:''}${r.estimated?'<sup class="record-estimate-mark">※</sup>':''}</th><td>${esc(r.distance||'未設定')}</td><td><strong>${esc(r.lap||'--:--:--')}</strong></td>${ranks.map(f=>`<td>${esc(r[f.value]||'—')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   return `<div class="record-multi-region${split?' two-columns':''}" style="--record-row-height:${rowHeight.toFixed(3)}mm;--record-font:${fontSize.toFixed(3)}mm">${legend}<div class="record-tables">${columns.map(table).join('')}</div></div>`;
 }
+// Deliberately do not guess readings for personal names or arbitrary event names.
+function recordWordingLevel(ageGroup){
+  const a=normalizeAgeGroup(ageGroup,null);
+  if(a==='未就学'||a==='小学低学年（1・2年）')return 'young';
+  if(a==='小学中学年（3・4年）'||a==='小学生')return 'middle';
+  if(a==='小学高学年（5・6年）')return 'upper';
+  if(a==='中学生')return 'junior';
+  return 'adult'; // including an unspecified category, high school and adults
+}
+function recordRuby(base,reading){return '<ruby>'+esc(base)+'<rt>'+esc(reading)+'</rt></ruby>';}
+function recordCertificateWording(data,eventName){
+  const level=recordWordingLevel(data.ageGroup);
+  // Reading for the known term only; keep arbitrary source names intact.
+  const event=esc(eventName).replace(/駅伝大会/g,level==='adult'?'駅伝大会':recordRuby('駅伝大会','えきでんたいかい'));
+  const variants={
+    young:['「'+event+'」で よく がんばりました。','なかまと たすきを つないだ その がんばりを たたえ、','あなたの きろくを ここに のこします。'],
+    middle:['「'+event+'」で、自分の力を出して走りました。','仲間とたすきをつないだ'+recordRuby('努力','どりょく')+'とがんばりをたたえ、','あなたの'+recordRuby('記録','きろく')+'をここに'+recordRuby('証','しょう')+'します。'],
+    upper:['あなたは「'+event+'」で、力いっぱい走りました。','仲間とたすきをつなぎ、'+recordRuby('挑戦','ちょうせん')+'した努力をたたえ、','その'+recordRuby('健闘','けんとう')+'と記録をここに'+recordRuby('証','しょう')+'します。'],
+    junior:['あなたは「'+event+'」において、力を尽くして走りました。','仲間とたすきをつないだ'+recordRuby('挑戦','ちょうせん')+'と'+recordRuby('健闘','けんとう')+'をたたえ、','その記録をここに証します。'],
+    adult:['あなたは「'+event+'」において、力を尽くして走られました。','仲間とたすきをつないだご努力とご健闘をたたえ、','ここにその記録を証します。']
+  };
+  return {level,title:level==='adult'?'記録証':recordRuby('記録証','きろくしょう'),honorific:level==='young'||level==='middle'||level==='upper'?'さん':'殿',body:variants[level].join('<br>')};
+}
+
 function certificatePageHtml(kind,data){
   const cfg=certificateConfig(),eventName=state.settings?.eventName||'駅伝大会',bg=certificateTemplateUrl(kind);
   if(kind==='teamAward')return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content team-award"><div class="cert-title">表彰状</div><div class="cert-subtitle">${esc(certificateRankLabel(data.rank||1))}</div><div class="cert-recipient">${esc(data.teamName||'チーム名')} <small>殿</small></div><div class="cert-record">総合記録　${esc(data.total||'--:--:--')}</div><div class="cert-body">あなたのチームは「${esc(eventName)}」において<br>頭書の成績を収められました<br>よってその健闘をたたえ ここに表彰します</div>${certificateCommonFoot(cfg)}</div></section>`;
@@ -1252,7 +1403,8 @@ function certificatePageHtml(kind,data){
     if(!custom)return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content funrun-award funrun-standard"><div class="cert-recipient">${esc(data.name||'さんかしゃ')} <small>さん</small></div>${certificateCommonFoot(cfg)}</div></section>`;
     return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content funrun-award"><div class="funrun-kicker">FUN RUN CERTIFICATE</div><div class="cert-title">${esc(state.settings?.funRunCertificateTitle||'がんばったで賞')}</div><div class="cert-team">${esc(state.settings?.funRunTitle||'ファンラン')}</div><div class="cert-recipient">${esc(data.name||'さんかしゃ')} <small>さん</small></div><div class="cert-body">げんきいっぱい はしって<br>さいごまで よく がんばりました<br>すてきな ちょうせんを ここに たたえます</div>${certificateCommonFoot(cfg)}</div></section>`;
   }
-  return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content record-certificate"><div class="cert-title">記録証</div><div class="cert-team">${esc(data.teamName||'チーム名')}</div><div class="cert-recipient">${esc(data.name||'選手名')} <small>殿</small></div>${recordCertificateTableHtml(data,cfg.recordRanks)}${(data.records||[data]).some(r=>r.estimated)?'<div class="cert-estimate-note">※印の区間タイムは、計測記録等に基づく推定補正値です。</div>':''}<div class="cert-body compact">あなたの「${esc(eventName)}」における記録を<br>ここに証します</div>${certificateCommonFoot(cfg)}</div></section>`;
+  const wording=recordCertificateWording(data,eventName);
+  return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content record-certificate record-wording-${wording.level}"><div class="cert-title">${wording.title}</div><div class="cert-team">${esc(data.teamName||'チーム名')}</div><div class="cert-recipient">${esc(data.name||'選手名')} <small>${wording.honorific}</small></div>${recordCertificateTableHtml(data,cfg.recordRanks)}${(data.records||[data]).some(r=>r.estimated)?'<div class="cert-estimate-note">※印の区間タイムは、計測記録等に基づく推定補正値です。</div>':''}<div class="cert-body compact">${wording.body}</div>${certificateCommonFoot(cfg)}</div></section>`;
 }
 function certificatePrintStyles(){return `
 @page{size:A4 portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#e7edf3;font-family:"Yu Mincho","Hiragino Mincho ProN","Noto Serif JP",serif;color:#172b3c;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{position:sticky;top:0;z-index:5;padding:10px;background:#102b47;color:#fff;text-align:center;font-family:sans-serif}.toolbar button{border:0;border-radius:8px;padding:9px 18px;font-weight:800;cursor:pointer}.cert-page{width:210mm;height:297mm;position:relative;margin:12px auto;background:#fff;overflow:hidden;page-break-after:always;box-shadow:0 8px 28px #0002}.cert-page:last-child{page-break-after:auto}.cert-bg{position:absolute;inset:0;width:210mm;height:297mm;object-fit:fill}.cert-content{position:absolute;inset:0;text-align:center}.cert-title{position:absolute;top:40mm;left:24mm;right:24mm;height:17mm;display:flex;align-items:center;justify-content:center;font-size:13.5mm;font-weight:700;line-height:1;letter-spacing:.13em;color:#1e3550}.cert-subtitle{position:absolute;top:67mm;left:25mm;right:25mm;font-size:8mm;font-weight:700;color:#9b752d}.cert-recipient{position:absolute;top:92mm;left:35mm;right:35mm;min-height:16mm;display:flex;align-items:center;justify-content:center;font-size:9.2mm;font-weight:700;border-bottom:.3mm solid #788795;padding-bottom:1.8mm}.cert-recipient small{font-size:4.5mm;font-weight:500;margin-left:2mm}.cert-detail{position:absolute;top:113mm;left:28mm;right:28mm;font-size:4.6mm}.cert-record{position:absolute;top:125mm;left:28mm;right:28mm;font-size:6.8mm;font-weight:700;color:#183d63}.cert-body{position:absolute;top:151mm;left:30mm;right:30mm;font-size:5.8mm;line-height:2.0}.team-award .cert-body,.individual-award .cert-body{font-size:6.7mm;line-height:2.1}.cert-body.compact{top:205mm;font-size:5.9mm}.cert-date{position:absolute;top:232mm;left:30mm;right:30mm;font-size:4.2mm}.cert-issuer{position:absolute;top:243mm;left:42mm;right:28mm;min-height:22mm;font-size:4.6mm;display:flex;align-items:center;justify-content:flex-end;gap:4mm}.cert-issuer span{font-size:4mm}.cert-issuer strong{font-size:4.8mm}.cert-seal-image{width:18mm;height:18mm;object-fit:contain}.cert-seal-text{--seal-cols:2;--seal-rows:2;position:relative;width:18mm;height:18mm;border:.9mm solid #a91f25;color:#a91f25;display:grid;place-items:center;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:4.1mm;font-weight:900;line-height:1;background:rgba(255,255,255,.18);box-shadow:inset 0 0 0 .4mm #a91f25;padding:1.6mm}.cert-seal-text:after{content:"";position:absolute;inset:.75mm;border:.25mm solid rgba(169,31,37,.8);pointer-events:none}.seal-glyph-grid{width:100%;height:100%;display:grid;grid-template-columns:repeat(var(--seal-cols),1fr);grid-template-rows:repeat(var(--seal-rows),1fr);align-items:center;justify-items:center}.seal-glyph-grid i{font-style:normal;line-height:1}.cert-team{position:absolute;top:74mm;left:28mm;right:28mm;font-size:5.2mm}.record-certificate{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#163d62}.record-certificate .cert-title{top:46mm;height:17mm;font-size:13mm;letter-spacing:.11em;color:#173f65}.record-certificate .cert-team{top:73mm;font-size:5.4mm;font-weight:800;color:#3d6f99}.record-certificate .cert-recipient{top:88mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;color:#152f49;font-size:8.8mm;border-bottom:none;padding-bottom:0}.record-table{position:absolute;top:118mm;left:34mm;right:34mm;font-size:4.5mm;text-align:left;border:.32mm solid #a9cbea;border-radius:4mm;overflow:hidden;background:rgba(255,255,255,.82)}.record-table>div{display:grid;grid-template-columns:1fr 1.35fr;gap:7mm;padding:1.2mm 4mm;min-height:var(--record-single-row,15mm);align-items:center}.record-table>div+div{border-top:.22mm solid #c7dceb}.record-table strong{text-align:right;font-size:5mm;color:#113e68}/* Multiple legs: one row per recorded leg. Up to 30 legs fit in the same guide region. */
@@ -1267,7 +1419,7 @@ function certificatePrintStyles(){return `
 .record-leg-list tbody th{font-weight:600}
 .record-leg-list strong{font-weight:800;color:#113e68}
 .record-leg-list small{font-size:.75em;font-weight:400}
-.cert-estimate-note{position:absolute;top:188mm;left:28mm;right:28mm;font-size:3.1mm;line-height:1.3;text-align:center;color:#43586b}.team-estimate-note{top:214mm}.record-estimate-mark{font-size:.7em;line-height:0;vertical-align:super}.record-certificate .cert-body.compact{top:207mm}.record-certificate .cert-date{top:236mm}.record-certificate .cert-issuer{top:247mm}.funrun-kicker{position:absolute;top:25mm;left:38mm;right:38mm;font-family:Arial,sans-serif;font-size:3mm;font-weight:700;letter-spacing:.24em;color:#668f79}.funrun-award{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#38584a}.funrun-award .cert-title{top:35mm;height:19mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:15mm;color:#3e765e;letter-spacing:.035em}.funrun-award .cert-team{top:68mm;font-size:5.8mm;color:#7c6b3d;letter-spacing:.10em;font-weight:800}.funrun-award .cert-recipient{top:91mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:10.8mm;border-bottom:.35mm solid #9fb5a7;color:#284f3d}.funrun-award .cert-body{top:129mm;left:28mm;right:28mm;font-size:7.1mm;line-height:2.05;font-weight:600}.funrun-award .cert-date{top:231mm;font-size:5.2mm;font-weight:700}.funrun-award .cert-issuer{top:245mm;left:34mm;right:24mm;font-size:5.2mm}.funrun-award .cert-issuer span{font-size:4.8mm}.funrun-award .cert-issuer strong{font-size:5.6mm}.funrun-standard .cert-recipient{top:101mm;left:30mm;right:30mm;min-height:20mm;font-size:11.2mm;border-bottom:none;padding-bottom:0;color:#0f5a35;font-family:"Yu Mincho","Hiragino Mincho ProN",serif}.funrun-standard .cert-recipient small{font-size:5.5mm;color:#0f5a35}.funrun-standard .cert-date{top:216mm;font-size:5.8mm;font-weight:700;color:#0f5a35}.funrun-standard .cert-issuer{top:237mm;left:28mm;right:26mm;min-height:25mm;color:#0f5a35;gap:5mm}.funrun-standard .cert-issuer span{font-size:5.4mm;font-weight:700}.funrun-standard .cert-issuer strong{font-size:5.8mm;font-weight:800}.funrun-standard .cert-seal-image,.funrun-standard .cert-seal-text{width:19mm;height:19mm}@media print{body{background:#fff}.toolbar{display:none}.cert-page{margin:0;box-shadow:none}}`}
+.cert-estimate-note{position:absolute;top:188mm;left:28mm;right:28mm;font-size:3.1mm;line-height:1.3;text-align:center;color:#43586b}.team-estimate-note{top:214mm}.record-estimate-mark{font-size:.7em;line-height:0;vertical-align:super}.record-certificate .cert-body.compact{top:203mm;bottom:65mm;font-size:4.45mm;line-height:1.65;display:block;overflow-wrap:anywhere}.record-certificate .cert-body.compact rt{font-size:.47em;line-height:1}.record-certificate:not(.record-wording-adult) .cert-title{font-size:11.5mm;line-height:1.12;top:44mm;height:21mm}.record-certificate .cert-title rt{font-size:.4em;letter-spacing:0}.record-certificate .cert-date{top:236mm}.record-certificate .cert-issuer{top:247mm}.funrun-kicker{position:absolute;top:25mm;left:38mm;right:38mm;font-family:Arial,sans-serif;font-size:3mm;font-weight:700;letter-spacing:.24em;color:#668f79}.funrun-award{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#38584a}.funrun-award .cert-title{top:35mm;height:19mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:15mm;color:#3e765e;letter-spacing:.035em}.funrun-award .cert-team{top:68mm;font-size:5.8mm;color:#7c6b3d;letter-spacing:.10em;font-weight:800}.funrun-award .cert-recipient{top:91mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:10.8mm;border-bottom:.35mm solid #9fb5a7;color:#284f3d}.funrun-award .cert-body{top:129mm;left:28mm;right:28mm;font-size:7.1mm;line-height:2.05;font-weight:600}.funrun-award .cert-date{top:231mm;font-size:5.2mm;font-weight:700}.funrun-award .cert-issuer{top:245mm;left:34mm;right:24mm;font-size:5.2mm}.funrun-award .cert-issuer span{font-size:4.8mm}.funrun-award .cert-issuer strong{font-size:5.6mm}.funrun-standard .cert-recipient{top:101mm;left:30mm;right:30mm;min-height:20mm;font-size:11.2mm;border-bottom:none;padding-bottom:0;color:#0f5a35;font-family:"Yu Mincho","Hiragino Mincho ProN",serif}.funrun-standard .cert-recipient small{font-size:5.5mm;color:#0f5a35}.funrun-standard .cert-date{top:216mm;font-size:5.8mm;font-weight:700;color:#0f5a35}.funrun-standard .cert-issuer{top:237mm;left:28mm;right:26mm;min-height:25mm;color:#0f5a35;gap:5mm}.funrun-standard .cert-issuer span{font-size:5.4mm;font-weight:700}.funrun-standard .cert-issuer strong{font-size:5.8mm;font-weight:800}.funrun-standard .cert-seal-image,.funrun-standard .cert-seal-text{width:19mm;height:19mm}@media print{body{background:#fff}.toolbar{display:none}.cert-page{margin:0;box-shadow:none}}`}
 function openCertificatePages(pages,title='証書プレビュー'){
   if(PRACTICE_MODE){title='【練習】'+title;pages=pages.map(page=>page.replace('<section class="cert-page">','<section class="cert-page"><div style="position:absolute;z-index:9;right:12mm;top:12mm;border:2px solid #b45309;color:#b45309;padding:2mm;font:bold 14pt sans-serif">練習用・配布不可</div>'));}
   if(!pages.length){toast('出力できるデータがありません');return;}const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${certificatePrintStyles()}</style></head><body><div class="toolbar"><button onclick="window.print()">PDF・印刷</button>　${esc(title)}（${pages.length}枚）</div>${pages.join('')}</body></html>`);w.document.close();
@@ -1299,8 +1451,8 @@ async function previewCertificate(kind){
   if(kind==='recordCertificate'&&!confirmSavedRecordRanks())return;
   await refreshCertificateAssetUrls();
   if(kind==='recordCertificate'&&!confirmSavedRecordRanks())return;
-  const samples=[sampleCertificateData(kind)];
-  if(kind==='recordCertificate'&&getLegCount()>1)samples.push(multiRecordCertificateSample());
+  const samples=kind==='recordCertificate'?['小学低学年（1・2年）','小学中学年（3・4年）','小学高学年（5・6年）','中学生',''].map(ageGroup=>({...sampleCertificateData(kind),ageGroup})): [sampleCertificateData(kind)];
+  if(kind==='recordCertificate'&&getLegCount()>1)samples.push({...multiRecordCertificateSample(),ageGroup:'小学高学年（5・6年）'});
   openCertificatePages(samples.map(data=>certificatePageHtml(kind,data)),'証書サンプル');
 }
 function allRunnerCertificateRecords(){
@@ -1324,14 +1476,14 @@ function allRunnerCertificateRecords(){
   timed.forEach(({p,lap,runner,legRank,genderRank,categoryRank})=>{
     const name=certificateRunnerName(runner.name),id=certificateRunnerId(getTeam(p.teamNo),runner);
     const key=JSON.stringify(id?['participant',id]:name?['legacy',String(p.teamNo),name]:['unregistered',String(p.teamNo),p.leg]);
-    if(!groups.has(key))groups.set(key,{name:runner.name||'走者未登録',teamNames:new Map(),records:[]});
-    const group=groups.get(key);group.teamNames.set(String(p.teamNo),p.teamName||`チーム${p.teamNo}`);
+    if(!groups.has(key))groups.set(key,{name:runner.name||'走者未登録',teamNames:new Map(),records:[],ageGroups:new Set()});
+    const group=groups.get(key);group.teamNames.set(String(p.teamNo),p.teamName||`チーム${p.teamNo}`);const age=normalizeAgeGroup(runner.ageGroup,runner.age);if(age)group.ageGroups.add(age);
     group.records.push({teamNo:String(p.teamNo),leg:p.leg,legLabel:legLabel(p.leg),distance:legDistanceLabel(p.leg)||'未設定',lap:Number.isFinite(lap)&&lap>0?fmtClock(lap):'--:--:--',legRank,genderRank,categoryRank,estimated:lapHasEstimatedPass(p,passes)});
   });
-  return [...groups.values()].map(g=>({name:g.name,teamName:[...g.teamNames.values()].join(' / '),records:g.records.sort((a,b)=>a.leg-b.leg||naturalCompare(a.teamNo,b.teamNo))}));
+  return [...groups.values()].map(g=>({name:g.name,ageGroup:g.ageGroups.size===1?[...g.ageGroups][0]:'',teamName:[...g.teamNames.values()].join(' / '),records:g.records.sort((a,b)=>a.leg-b.leg||naturalCompare(a.teamNo,b.teamNo))}));
 }
 async function printAwardCertificates(){
-  await refreshCertificateAssetUrls();if(!confirmCertificateTimeCheck())return;const pages=[];awardTeamRows().forEach(r=>pages.push(certificatePageHtml('teamAward',{rank:r.rank,teamName:r.team.teamName,total:fmtClock(r.total)})));
+  if(!confirmSavedActualRunners())return;await refreshCertificateAssetUrls();if(!confirmSavedActualRunners()||!confirmCertificateTimeCheck())return;const pages=[];awardTeamRows().forEach(r=>pages.push(certificatePageHtml('teamAward',{rank:r.rank,teamName:r.team.teamName,total:fmtClock(r.total)})));
   individualAwardGroups().forEach(g=>g.winners.forEach(w=>pages.push(certificatePageHtml('individualAward',{category:g.label,name:w.name,teamName:w.teamName,legLabel:legLabel(w.leg),lap:fmtClock(w.lap)}))));
   if(!pages.length){pages.push(certificatePageHtml('teamAward',sampleCertificateData('teamAward')),certificatePageHtml('individualAward',sampleCertificateData('individualAward')));toast('正式結果がないためサンプルを出力します');}openCertificatePages(pages,'表彰状');
 }
@@ -1340,8 +1492,8 @@ async function printTeamRecordCertificates(){
   openCertificatePages(rows.map(r=>certificatePageHtml('teamRecordAward',{teamName:r.team?.teamName||'サンプルチーム',total:r.total!=null?fmtClock(r.total):'01:12:34.56',estimatedTotal:r.team?.teamNo!=null&&isEstimatedPass(passesForTeam(r.team.teamNo).at(-1)?.eventId)})),'チーム記録賞');
 }
 async function printRecordCertificates(){
-  if(!confirmSavedRecordRanks())return;
-  await refreshCertificateAssetUrls();if(!confirmSavedRecordRanks()||!confirmCertificateTimeCheck())return;let records=allRunnerCertificateRecords();if(!records.length){records=[sampleCertificateData('recordCertificate')];toast('正式記録がないためサンプルを出力します');}openCertificatePages(records.map(r=>certificatePageHtml('recordCertificate',r)),'個人記録証');
+  if(!confirmSavedActualRunners()||!confirmSavedRecordRanks())return;
+  await refreshCertificateAssetUrls();if(!confirmSavedActualRunners()||!confirmSavedRecordRanks()||!confirmCertificateTimeCheck())return;let records=allRunnerCertificateRecords();if(!records.length){records=[sampleCertificateData('recordCertificate')];toast('正式記録がないためサンプルを出力します');}openCertificatePages(records.map(r=>certificatePageHtml('recordCertificate',r)),'個人記録証');
 }
 
 async function printFunRunCertificates(onlyAttended=true){
@@ -1646,10 +1798,10 @@ document.getElementById('saveAwardSettingsBtn')?.addEventListener('click',()=>{
   const cfg={...(state.awards||freshState().awards),teamTopN:Math.max(1,Math.min(10,Number(document.getElementById('awardTeamTopN').value)||3)),overallFastest:document.getElementById('awardOverallFastest').checked,genderAwards:document.getElementById('awardGender').checked,ageGroupAwards:document.getElementById('awardAgeGroup').checked,ageGenderAwards:document.getElementById('awardAgeGender').checked};queueWrite('awards',cfg);toast('表彰設定を保存しました');
 });
 document.getElementById('toggleFormalResultsBtn')?.addEventListener('click',()=>{
-  const cfg=state.awards||freshState().awards,next=!cfg.formalResultsPublished;if(next&&timingReviewList().length){toast('確認待ちの計測を計測管理で解決してから公開してください');return;}if(next&&state.meta.raceStatus!=='finished'&&!confirm('競技終了前ですが、正式結果を公開しますか？'))return;queueWrite('awards',{...cfg,formalResultsPublished:next,individualAwardsPublished:next?cfg.individualAwardsPublished:false});toast(next?'正式結果を公開しました':'正式結果を非公開にしました');
+  if(!confirmSavedActualRunners())return;const cfg=state.awards||freshState().awards,next=!cfg.formalResultsPublished;if(next&&timingReviewList().length){toast('確認待ちの計測を計測管理で解決してから公開してください');return;}if(next&&state.meta.raceStatus!=='finished'&&!confirm('競技終了前ですが、正式結果を公開しますか？'))return;queueWrite('awards',{...cfg,formalResultsPublished:next,individualAwardsPublished:next?cfg.individualAwardsPublished:false});toast(next?'正式結果を公開しました':'正式結果を非公開にしました');
 });
 document.getElementById('toggleIndividualAwardsBtn')?.addEventListener('click',()=>{
-  const cfg=state.awards||freshState().awards;if(!cfg.formalResultsPublished){toast('先に正式結果を公開してください');return;}const next=!cfg.individualAwardsPublished;queueWrite('awards',{...cfg,individualAwardsPublished:next});toast(next?'個人賞を公開しました':'個人賞を非公開にしました');
+  if(!confirmSavedActualRunners())return;const cfg=state.awards||freshState().awards;if(!cfg.formalResultsPublished){toast('先に正式結果を公開してください');return;}const next=!cfg.individualAwardsPublished;queueWrite('awards',{...cfg,individualAwardsPublished:next});toast(next?'個人賞を公開しました':'個人賞を非公開にしました');
 });
 document.getElementById('generateDemoResultsBtn')?.addEventListener('click',()=>generateDemoFormalResults());
 
@@ -1737,13 +1889,15 @@ function renderTeamDetail(){
   const byLeg=new Map(runners.map(r=>[Number(r.leg),r])),sexOptions=['','男','女'],groupOptions=['',...AGE_GROUPS];
   const body=document.getElementById('teamDetailRunnerRows');
   body.innerHTML=Array.from({length:getLegCount()},(_,i)=>{const leg=i+1,r=byLeg.get(leg)||{};return `<tr data-team-detail-leg="${leg}"><td><b>${esc(legLabel(leg))}</b></td><td>${esc(legDistanceLabel(leg)||'未設定')}</td><td><input data-detail-runner-name maxlength="60" value="${esc(r.name||'')}" placeholder="走者氏名" /></td><td><select data-detail-runner-sex>${sexOptions.map(v=>`<option value="${esc(v)}" ${v===normalizeSex(r.sex)?'selected':''}>${esc(v||'未設定')}</option>`).join('')}</select></td><td><select data-detail-runner-group>${(r.ageGroup==='小学生'?[...groupOptions,'小学生']:groupOptions).map(v=>`<option value="${esc(v)}" ${v===(r.ageGroup||'')?'selected':''}>${esc(v==='小学生'?'旧：小学生（学年要確認）':v||'未設定')}</option>`).join('')}</select></td></tr>`;}).join('');
-  document.getElementById('teamDetailRunnerCount').textContent=`${runners.filter(r=>r.name).length}/${getLegCount()}区間`;
+  const orderLocked=!!team&&(state.meta?.raceStatus!=='before'||hasAnyRaceMeasurement());
+  body.querySelectorAll('input,select').forEach(e=>e.disabled=orderLocked);
+  document.getElementById('teamDetailRunnerCount').textContent=`${runners.filter(r=>r.name).length}/${getLegCount()}区間${orderLocked?'（予定走順・ロック中。競技後は結果・表彰の実走者訂正へ）':''}`;
 }
 function saveTeamDetail(){
   const {app,team,runners:previousRunners}=teamDetailData();if(!app&&!team)return;
   const teamName=document.getElementById('teamDetailTeamName').value.trim();
   const rows=[...document.querySelectorAll('#teamDetailRunnerRows tr')],previousByLeg=new Map(previousRunners.map(r=>[r.leg,r]));
-  const runners=rows.map(row=>{
+  const runners=team&&(state.meta?.raceStatus!=='before'||hasAnyRaceMeasurement())?previousRunners:rows.map(row=>{
     const next={leg:Number(row.dataset.teamDetailLeg),name:row.querySelector('[data-detail-runner-name]').value.trim(),sex:row.querySelector('[data-detail-runner-sex]').value,ageGroup:row.querySelector('[data-detail-runner-group]').value};
     const previous=previousByLeg.get(next.leg);
     if(team&&next.name){const id=certificateRunnerId(team,certificateRunnerName(previous?.name)===certificateRunnerName(next.name)?previous:next);if(id)next.participantId=id;}
@@ -1934,6 +2088,7 @@ function updateParticipantRecord(id,patch){
   queueWrite('participants',next);syncTeamsFromParticipantAssignments(next);
 }
 function syncTeamsFromParticipantAssignments(participants=state.participants){
+  if(state.meta?.raceStatus!=='before'||hasAnyRaceMeasurement())return;
   const all=Object.values(participants||{}).filter(Boolean),nextTeams=structuredClone(state.teams||{});
   Object.values(nextTeams).forEach(t=>{
     if(!t||!Array.isArray(t.members))return;
@@ -2213,19 +2368,20 @@ function returnTeamSetup(no){const t=getTeam(no);if(!t)return;const reason=promp
 let teamSetupRenderKey='';
 function currentTeamSetupMembers(){const t=getTeam(currentTeamNo);return teamMembers(t);}
 function renderTeamSetup(){
-  const t=getTeam(currentTeamNo),noEl=document.getElementById('teamSetupNo'),head=document.getElementById('teamSetupHeading');if(!t){if(head)head.textContent='チームが見つかりません';return;}const st=teamSetupStatusKey(t),members=currentTeamSetupMembers(),locked=['submitted','approved'].includes(st);
-  const renderKey=JSON.stringify([t.teamNo,t.teamName,t.provisionalName,st,t.setupReturnReason,members,t.runners,getLegCount(),Array.from({length:getLegCount()},(_,i)=>getLegDistance(i+1))]);
+  const t=getTeam(currentTeamNo),noEl=document.getElementById('teamSetupNo'),head=document.getElementById('teamSetupHeading');if(!t){if(head)head.textContent='チームが見つかりません';return;}const st=teamSetupStatusKey(t),members=currentTeamSetupMembers(),raceLocked=state.meta?.raceStatus!=='before',locked=raceLocked||['submitted','approved'].includes(st);
+  const renderKey=JSON.stringify([t.teamNo,t.teamName,t.provisionalName,st,raceLocked,t.setupReturnReason,members,t.runners,getLegCount(),Array.from({length:getLegCount()},(_,i)=>getLegDistance(i+1))]);
   if(renderKey===teamSetupRenderKey)return;teamSetupRenderKey=renderKey;
   noEl.textContent=t.source==='lottery'?`${t.provisionalName||provisionalTeamName(t.teamNo)}（番号 ${t.teamNo}）`:`チーム ${t.teamNo}`;head.textContent=t.teamName||'チーム名・走順の登録';const status=document.getElementById('teamSetupStatus');status.textContent=teamSetupStatusLabel(t);status.className='status-chip '+(st==='approved'?'approved':st==='returned'?'returned':'pending');
-  const msg=document.getElementById('teamSetupMessage');msg.textContent=st==='approved'?'本部承認済みです。出走準備完了です。':st==='submitted'?'本部へ提出済みです。正式チーム用紙を受け取ったら全員で内容を確認し、本部へ確認完了を伝えてください。':st==='returned'?`本部から差し戻されました。${t.setupReturnReason||'内容を確認して再提出してください。'}`:members.length?'仮チーム名を確認し、チームで相談して正式チーム名と全区間の走順を登録してください。':'本部がメンバーを振り分けるまでお待ちください。';
+  const msg=document.getElementById('teamSetupMessage');msg.textContent=raceLocked?'競技開始後の予定走順は変更できません。走者変更は本部へ連絡してください。':st==='approved'?'本部承認済みです。出走準備完了です。':st==='submitted'?'本部へ提出済みです。正式チーム用紙を受け取ったら全員で内容を確認し、本部へ確認完了を伝えてください。':st==='returned'?`本部から差し戻されました。${t.setupReturnReason||'内容を確認して再提出してください。'}`:members.length?'仮チーム名を確認し、チームで相談して正式チーム名と全区間の走順を登録してください。':'本部がメンバーを振り分けるまでお待ちください。';
   const name=document.getElementById('teamSetupName');name.value=t.teamName||'';name.disabled=locked||!members.length;
   document.getElementById('teamMemberCount').textContent=`${members.length}人`;document.getElementById('teamMemberChips').innerHTML=members.length?members.map(m=>`<span>${esc(m.name)}<small>${esc([normalizeSex(m.sex),m.ageGroup].filter(Boolean).join('・'))}</small></span>`).join(''):'<div class="empty-state">まだメンバーが割り当てられていません。</div>';
   const byLeg=new Map((t.runners||[]).map(r=>[Number(r.leg),r])),rows=document.getElementById('teamRunOrderRows');rows.innerHTML=Array.from({length:getLegCount()},(_,i)=>{const leg=i+1,r=byLeg.get(leg)||{},opts=members.map(m=>`<option value="${esc(m.id)}" ${String(r.participantId||'')===String(m.id)?'selected':''}>${esc(m.name)}${m.ageGroup?`（${esc(m.ageGroup)}）`:''}</option>`).join('');return `<div class="team-run-order-row"><div><strong>${esc(legLabel(leg))}</strong><small>${esc(legDistanceLabel(leg)||'距離未設定')}</small></div><select data-team-runner-leg="${leg}" ${locked||!members.length?'disabled':''}><option value="">走者を選択</option>${opts}</select></div>`;}).join('');rows.querySelectorAll('[data-team-runner-leg]').forEach(x=>x.addEventListener('change',renderTeamRunCounts));
-  renderTeamRunCounts();document.getElementById('saveTeamSetupDraftBtn').disabled=locked||!members.length;document.getElementById('submitTeamSetupBtn').disabled=locked||!members.length;document.getElementById('withdrawTeamSetupBtn').classList.toggle('hidden',st!=='submitted');document.getElementById('openTeamTimerBtn').classList.toggle('hidden',st!=='approved');
+  renderTeamRunCounts();document.getElementById('saveTeamSetupDraftBtn').disabled=locked||!members.length;document.getElementById('submitTeamSetupBtn').disabled=locked||!members.length;document.getElementById('withdrawTeamSetupBtn').classList.toggle('hidden',raceLocked||st!=='submitted');document.getElementById('openTeamTimerBtn').classList.toggle('hidden',st!=='approved');
 }
 function teamSetupDraft(){const t=getTeam(currentTeamNo),members=teamMembers(t),map=new Map(members.map(m=>[String(m.id),m]));const runners=[...document.querySelectorAll('[data-team-runner-leg]')].map(sel=>{const m=map.get(String(sel.value));return m?{participantId:m.id,name:m.name,sex:normalizeSex(m.sex),ageGroup:m.ageGroup||'',leg:Number(sel.dataset.teamRunnerLeg)}:null;}).filter(Boolean);return {teamName:document.getElementById('teamSetupName')?.value.trim()||'',runners,members};}
 function renderTeamRunCounts(){const box=document.getElementById('teamRunCounts');if(!box)return;const {runners,members}=teamSetupDraft(),counts=new Map(members.map(m=>[m.id,0]));runners.forEach(r=>counts.set(r.participantId,(counts.get(r.participantId)||0)+1));box.innerHTML=members.length?members.map(m=>`<span class="${(counts.get(m.id)||0)===0?'zero':''}"><b>${esc(m.name)}</b><strong>${counts.get(m.id)||0}回</strong></span>`).join(''):'<div class="empty-state">メンバー未登録</div>';}
 async function saveTeamSetupAction(action){
+  if(state.meta?.raceStatus!=='before'){toast('競技開始後の予定走順は変更できません。本部へ連絡してください');return;}
   const t=getTeam(currentTeamNo);if(!t)return;const d=teamSetupDraft();
   if(action==='submit'){
     if(!d.teamName){toast('チーム名を入力してください');return;}if(d.runners.length<getLegCount()){toast(`全${getLegCount()}区間の走者を登録してください`);return;}
@@ -2273,49 +2429,45 @@ document.getElementById('teamSetupLogoutBtn')?.addEventListener('click',async()=
 function manualSection(title,items){return {title,items};}
 function manualDocument(detailed,cfg,legs,version,appUrl){
   const sec=manualSection;
-  const quick=[{title:'当日の進め方',sub:'本部・チーム・計測係 共通',sections:[
-    sec('01  本部｜受付・チーム編成',[
-      '管理者 → 当日・出走準備。名簿を確認し、欠席者にチェック。当日参加者は氏名を追加。',
-      'チーム数を入力し「仮チーム・アクセスコードを作成」。くじ引き後、名簿の「くじ引き後の所属」で割り当てる。',
-      'くじ引き前に仮チーム用紙（QR・コード付き）を印刷し、くじ引き後に各チームへ渡す。']),
-    sec('02  チーム｜出走登録',[
-      'トップ → チーム出走登録。チーム番号を選択し、コードでログイン。メンバーを確認し、正式チーム名と全区間の走者を登録。',
-      '選手別出走回数を確認して「出走登録を提出」。本部が正式チーム用紙を印刷・配布。チーム全員の確認後、本部承認で「出走準備完了」。']),
-    sec('03  本部・計測係｜スタートと計測',[
-      '本部は正式チーム用紙の配布・チーム内確認後に承認。「概要」の本番前チェック、同期状態、全チームの準備を確認して「一斉スタート」。',
-      '計測係は A・B・C の担当でログイン。通過の瞬間に該当チームのボタンを1回押す。誤操作は「直前の記録を取消」または最近の計測の「取消・復元・チーム修正」。']),
-    sec('04  本部｜競技終了・結果・表彰',[
-      '「競技終了」後、計測管理で欠落・誤記録を確認し修正。結果・表彰で正式結果・個人賞を公開し、証書をPDF・印刷。',
-      'データ管理で計測記録Excelを保存・印刷し、JSONバックアップも保存。参加者は「参加者・閲覧者」で速報・正式結果を確認。'])],note:'性別・年齢区分は任意。両方設定された選手のみカテゴリー別表彰の対象。大会個人最速・チーム表彰・計測は未設定でも対象。通信が切れたら未送信データが0件になるまで確認する。'}];
+  const quick=[{title:'当日の運営チェックリスト',sub:'本部・計測係・チーム代表者',sections:[
+    sec('01　事前練習（本番とは別）',['本部の1台で「スタッフ練習モード」を開き、練習URL・QRを各スタッフに共有。各人は自分の端末で同じURLを開き、共有同期中を確認。','本部がトップの「練習スタート」を押す → 各計測係は自分の担当A/B/Cでログイン → 同じチームをほぼ同時に1回ずつ計測。練習終了後は「練習終了」。']),
+    sec('02　当日・出走準備',['本部：名簿確認・欠席処理 → 仮チーム作成 → チーム色・QR付き仮用紙印刷 → くじ引き → 選手振分。','チーム：番号とコードでログイン → 正式名・全区間の走者を入力 → 提出。本部：正式用紙を配布し確認後に承認。']),
+    sec('03　競技・計測',['本部：概要の「一斉スタート」を実際の合図に合わせて1回押す。計測係：各自の端末で担当A/B/Cにログインし、状態が計測中になったら通過瞬間に該当チームを1回押す。','誤タップは最近の計測から取消・復元・チーム修正。単独・短すぎる通過は確認待ち。走順変更・代走は紙に控える。']),
+    sec('04　競技終了後・結果',['本部：「競技終了」→ 計測管理で確認待ち・異常記録を照合 → 結果・表彰で実走者を訂正 → 表彰候補を確認。推定補正は根拠と合計を確認して承認。','順位表示設定を保存し、正式結果・個人賞を必要に応じて公開。表彰状・記録証を発行し、Excel・JSONを最終保存。'])],note:'すべての端末で未送信0件を確認。本番用URLと練習用URLを混同しない。性別・年齢区分は任意。両方が登録された選手のみカテゴリー別表彰の対象。'}];
   const full=[
-    {title:'事前準備・大会設定',sub:'01 / 本部・管理者',sections:[
-      sec('大会を準備する',['トップの「管理者」から数字4桁の管理者コードでログイン。大会設定 → 年度別大会管理で現在大会を確認。新年度の場合のみ「新しい大会を作成」。旧大会は過去大会として保存され、参加者・チーム・計測記録は引き継がれない。','大会・申込設定で大会名、開催日、集合時刻、会場、事務局連絡先、区間数（1〜30）、区間距離を設定し「大会設定を保存」。駅伝申込機能・ファンラン機能は運営方法に合わせて設定する。']),
-      sec('アクセスコードを設定する',['大会設定 → アクセスコード設定で管理者・計測A/B/Cの初期コードを変更。管理者・計測A/B/Cは推測されにくい数字4桁。空欄のコードは変更されない。「アクセスコードを更新」後に別端末等で再ログインを確認し「初期コード変更済みを確認」。','管理者・計測係ごとに5回失敗すると、その役割のログインが最大5分制限される。連続して試さず、事務局でコードを確認する。共通マニュアルにはコードを記載しない。計測係にはマニュアルタブから本人用のコード付き操作案内を発行し、個別配布する。']),
-      sec('表彰・証書・広報の事前設定',['結果・表彰 → 正式結果・表彰設定でチーム表彰順位と個人賞の種類を選び保存。表彰状・記録証テンプレート、発行者、印などを確認し、印刷テストを行う。Canva等で背景を作る場合は各証書の文字配置ガイドPNGをダウンロードし、完成時にガイドを削除して背景のみアップロードする。','必要に応じて「申込・参加者」の参加申込QR・ファンラン受付QRをPNG保存。「お知らせ」から案内を投稿し、重要連絡は上部に固定する。']),
-      sec('本番前に確認する',['概要の本番前チェック、同期状態、未送信データ、端末の時刻補正を確認。トップのスタッフ練習モードを使い、同じ練習用URLの端末でチーム出走登録・本部承認・計測・証書発行をリハーサルする。データ管理でJSONバックアップを保存する。'])],note:'新大会作成・初期化は本番データに影響する操作。ダミーデータは練習モードに限定。大会名と現在のデータを確認し、バックアップを取ってから行う。'},
-    {title:'参加者受付・チーム編成',sub:'02 / 本部・受付係',sections:[
-      sec('参加者名簿を用意する',['管理者 → 当日・出走準備 → ① 事前参加者名簿。「Excelテンプレート（空欄）」または「Excelテンプレート（登録済み情報入り）」を選択し、氏名を入力。登録済みの行は再読み込みすると重複するため、新規追加する行だけを残す。性別・年齢区分は任意で、プルダウンから選択できる。','「Excelを読み込む」で登録。読み込みは新規追加なので、同じファイルを繰り返し読み込むと重複の原因となる。手入力の場合は氏名を入れ「参加者を追加」。名簿の氏名・性別・区分は行ごとに編集できる。']),
-      sec('年齢区分（駅伝）',['未就学 ／ 小学低学年（1・2年） ／ 小学中学年（3・4年） ／ 小学高学年（5・6年） ／ 中学生 ／ 高校生 ／ 一般（～29歳） ／ 一般（30歳～）。性別は男・女、または未設定。','旧「小学生」は学年を確認して新しい区分に変更する。性別・年齢区分のいずれか未設定、または旧区分のままの場合はカテゴリー別表彰の対象外。']),
-      sec('当日、チームを作成する',['受付で欠席チェック・当日参加者の追加を行い、参加人数を確定。② 本部でチーム編成でチーム数（1〜30）を入力し「仮チーム・アクセスコードを作成」。Aチーム・Bチーム…が生成される。','既存のチーム名・走順・アクセスコードは保持される。指定数より多いチームが既にある場合は、申込・参加者の登録チーム管理で確認し、不要チームを削除・保存後に再実行する。']),
-      sec('くじ引き後に選手を振り分ける',['紙等でくじ引きを行い、名簿の「くじ引き後の所属」をチーム番号ごとに選択。欠席チェックで所属を解除できる。②の振分済人数・メンバーを確認。','くじ引き前に②で実物のゼッケンやテープに合わせてチームカラーを設定し、仮チーム用紙（QR）を一括または個別に印刷。くじ引き後、各チーム代表者に渡す。仮名と正式名が変わってもチーム番号を基準に確認する。'])],note:'参加者名簿を全削除すると所属・走順も解除される。計測記録がある場合は削除不可。バックアップを取り、本番では誤操作に注意する。'},
-    {title:'チーム出走登録・本部承認',sub:'03 / チーム代表者・本部',sections:[
-      sec('チーム代表者の操作',['トップ → チーム出走登録（または個別案内のQR）。事務局から受け取ったチーム番号を選択し、アクセスコードを入力して「チーム画面へ」。QR経由は番号が自動選択される。新規コードは4桁。旧6桁コードは再発行するまで利用可能。','チームメンバーを確認し、チーム内で相談して正式チーム名を入力。各区間のプルダウンで走者を選択する。同一選手を複数区間に設定できる。','「選手別 出走回数」を確認。途中なら「下書きを保存」、全区間が埋まったら「出走登録を提出」。出走0回のメンバーや同名チームがある場合は警告を確認する。']),
-      sec('本部の操作',['管理者 → 当日・出走準備 → ③ 出走準備・本部承認。「出走順PDF」で現在のチームの出走順を個別出力、または「全チームの出走順一覧（PDF・印刷）」で一括出力。1チームA4・1ページ。提出済のチームの正式チーム用紙を個別または一括印刷・配布。チーム全員が確認し、本部へ確認完了を伝えたら「配布・確認完了（承認）」。修正は「差戻し」→再提出→再印刷・配布。','承認すると「出走準備完了」となり計測係画面に表示される。全チームの承認を確認する。メンバー変更で承認が解除された場合は、再提出・再承認を行う。']),
-      sec('提出後のチーム操作',['提出後は編集がロックされる。未承認なら「提出を取り下げる」、差戻し後は修正して再提出。承認後に変更が必要なら本部に連絡する。','出走準備完了後は必要に応じて「チーム参考計測へ」。自分の走順と出走回数をチーム全員で共有する。'])],note:'チーム登録・参考計測は代表端末で行う。端末ロックや通信エラーが出たときは本部に連絡し、別端末で重複操作しない。'},
-    {title:'競技開始・タイム計測',sub:'04 / 本部・計測係 A/B/C',sections:[
-      sec('スタート直前',['本部は全チームの出走準備完了、担当係のログイン、同期状態、計測地点を確認。計測係はトップ → 計測係 → 運営計測係で担当A・B・Cを選び、各自のコードを入力して「運営計測画面へ」。','同じ係は複数端末で重複使用しない。管理者が概要の「一斉スタート」を押すまで計測は開始しない。実際のスタート合図とアプリ操作を合わせる。']),
-      sec('運営計測係の操作',['通過する選手のチーム番号・名前・区間を確認し、計測地点を通過した瞬間に該当チームのボタンを1回押す。最近の計測から取消・復元・チーム修正ができる。','新大会では通常2名以上で確定。単独・短すぎる記録は確認待ちから本人または本部が確定。3名は中央値、2名は平均。']),
-      sec('チーム参考計測',['出走準備完了後、チーム画面の「チーム参考計測へ」から利用可能。選手が計測地点を通過した瞬間に「通過」を1回押す。誤操作は「直前の記録を取消」。','参考記録は正式記録と別に保存される。正式記録に欠落がある場合のみ、本部が照合して採用する。']),
-      sec('フィニッシュと競技終了',['最終区間の通過を確認。計測係は最近の計測と未送信の状況を確認し、本部へ報告。全チームの競技終了を確認して本部が概要の「競技終了」を押す。'])],note:'通信不良時はアプリを閉じたりブラウザデータを消したりせず、再接続後に未送信データを確認。紙の控えも残して本部へ連絡する。'},
-    {title:'記録確認・結果公開・表彰',sub:'05 / 本部・記録担当',sections:[
-      sec('計測記録を確認する',['管理者 → 計測管理 → 正式通過記録でチーム、区間、走者、時刻、根拠、計測人数・差を照合。必要な場合のみ「時刻修正」（HH:MM:SS.cc）。','誤ったチームを押した記録は「運営側 生計測ログ」で正しいチームに変更・取消・復元。確認待ちは本部が確定または取消。欠落時は「チーム参考計測」で照合し、必要な記録だけ「正式記録に採用」。採用取消も可能。']),
-      sec('表彰候補を確認する',['結果・表彰でチーム順位・個人表彰候補を確認。表彰設定の上位何位、個人賞の種類が正しいか確認する。','同一選手が複数区間を走った場合、個人賞はその選手の最速ラップ1本。全個人表彰を通じて1人1回のみ受賞し、重複時は次の別選手が繰り上がる。同タイムは同順位・同時受賞。','男女別・年代別・年代×男女別は、性別と年齢区分の両方が有効な選手のみ対象。大会個人最速・チーム表彰は未設定でも対象。']),
-      sec('正式結果と証書を発行する',['記録確認を終えて「正式結果を公開」「個人賞を公開」を必要に応じて操作。参加者・閲覧者画面から公開状態を確認する。','表彰状・記録証テンプレートの発行者等を確認。「表彰状を一括PDF・印刷」「チーム記録賞を一括PDF・印刷」「個人記録証を一括PDF・印刷」で発行する。個人記録証は同じ選手の出走区間を1人1枚にまとめます。「個人記録証の順位表示」で掲載する順位を選び、保存してから発行してください（初期設定はすべて非表示）。印刷画面からPDF保存も可能。']),
-      sec('大会データを保存する',['データ管理 → 現在大会をJSONバックアップ。計測記録Excelを保存・印刷する（区間別・総合・個人最速・生計測・参考計測）。未送信0件と同期状態を確認し、最終版を保管する。'])],note:'速報と正式結果を区別する。公開前に誤記録・欠落・表彰候補を確認し、個人情報を含むファイルの共有先に注意する。'},
-    {title:'補助機能・トラブル対応',sub:'06 / 本部・全係',sections:[
-      sec('お知らせ・参加者閲覧・ファンラン',['お知らせタブで見出し、対象、表示種別、本文を設定し「掲示板に投稿」。参加者・閲覧者はお知らせ、チーム・記録（速報）、公開後の正式結果を閲覧できる。','従来方式の駅伝申込を使用する場合は申込・参加者の申込一覧から内容確認・承認・差戻し。外部申込を手動登録することもできる。当日くじ引き方式と重複登録しない。','ファンラン機能使用時は受付QRまたは本部の「当日受付を追加」。参加済みにすると参加証・メダルの一括出力対象になる。結果・表彰でメダルを印刷する。ファンランの年齢区分は駅伝と異なる。']),
-      sec('トラブル時の確認',['ログイン不可：役割、番号、コード、通信状態を確認。管理者の連続誤入力時は制限解除を待つ。初期コードを使い続けない。','チームが表示されない：所属振分と本部承認、同期状態を確認。計測ボタンが押せない：一斉スタートと競技状態を確認。','同期不良：通信回復後に未送信が0件になるか確認し、本部へ報告。別端末の操作と記録の重複に注意。','印刷不可：ポップアップの許可、OSの印刷機能、A4縦、倍率100%（必要なら用紙に合わせる）、ヘッダー・フッターOFFを確認。PDF保存できない端末ではPCから発行する。']),
-      sec('年度切替・復元・リハーサル',['新大会作成前にバックアップ。過去大会は閲覧専用。復元・初期化は現在大会のデータに影響するため、本番中に試さない。','同じ練習用URLを複数端末で開いて、受付→編成→出走登録→承認→一斉スタート→計測→終了→結果公開→証書発行まで確認する。'])],note:'アプリ更新時は最新マニュアルを再発行する。操作や通信の不具合は、端末・画面・発生時刻・対象チーム番号を控えて事務局に連絡する。'}
+    {title:'事前準備と大会設定',sub:'01 / 本部・管理者',sections:[
+      sec('大会の準備',['管理者コードでログイン → 大会設定 → 年度別大会管理で対象大会を確認。新年度のみ新大会を作成する。旧大会は過去大会として保存される。','大会・申込設定で大会名・日付・集合・会場・事務局・区間数（1～30）・区間距離を保存。駅伝申込、ファンラン機能は運営方式に合わせる。']),
+      sec('アクセスコード・帳票',['大会設定で管理者・計測A/B/Cの4桁コードを確認・変更。初期コードを変更し、別端末でログイン確認後に「初期コード変更済みを確認」。','マニュアルタブの計測係専用用紙（本人のコード・QR付き）を各担当者へ個別配布。共通マニュアルでは本番コードを公開しない。','結果・表彰で表彰項目と個人記録証の順位表示を別々に設定。証書テンプレート・主催名・発行者・印を設定。Canvaで背景を作る場合は文字配置ガイドPNGを用いる。']),
+      sec('事前チェック',['概要の本番前チェック、同期、未送信、端末時刻補正を確認。全端末を更新し、次ページの練習を実施。現在大会のJSONバックアップを保存。'])],note:'新大会作成・初期化は本番データに影響する。実際の練習にはスタッフ練習モードを使用し、ダミーデータを本番に入れない。'},
+    {title:'スタッフ練習モード（端末ごとの操作）',sub:'02 / リハーサル専用',sections:[
+      sec('手順1　本部が練習ルームを1つ作る',['本番トップの下部「スタッフ練習モードを開く」を本部の1台だけで押す。別タブの「スタッフ練習モード」表示を確認する。初期状態には練習用チームが用意されている。','練習ルームのQRを各係に読み取ってもらう、または練習専用URLをコピーして送る。スタッフが各自で本番トップの練習ボタンを押すと別のルームになるので注意。']),
+      sec('手順2　各自の端末で同じ練習用URLを開く',['本部・計測A・B・Cはそれぞれ別の端末を使用する。「練習・共有同期中」を確認。「練習・端末内のみ」のままでは他端末と同期されない。','練習用コード：管理者2468／計測A2461／B2462／C2463。初期チーム1～12は1001～1012。本番のコードとは別。']),
+      sec('手順3　先にタイマーをスタートさせる',['本部は練習トップにある「練習スタート」を1回押す。状態が「計測中」になったことを確認して係に合図する。','各計測端末でトップ → 計測係 → 運営計測係 → 自分の担当を選び、練習用コードで「運営計測画面へ」。すでにログイン済みなら計測中への切替を待つ。'])
+    ],note:'1台ずつ個別に練習する場合も、練習トップで開始してから役割にログインする。実名・本番データは使わない。'},
+    {title:'スタッフ練習モード（計測・確認・終了）',sub:'03 / リハーサル専用',sections:[
+      sec('手順4　A・B・Cがそれぞれ計測',['同じチームを通過させる想定で、A・B・Cの端末で該当チームのボタンを各1回押す。近い時刻（約2.5秒のまとまり）の複数計測が正式候補になる。','1名のみの計測や短すぎるタイムは確認待ち。次の走者へ進んだことを確認して次を計測する。短時間に連続タップしない。','あえて誤ったチームを押し、最近の計測の取消・復元・チーム修正を体験する。管理者の計測管理でも生計測・正式通過・確認待ちを照合する。']),
+      sec('手順5　練習を終える',['本部は練習トップの「練習終了」を押す。管理者でログインし、計測管理で記録確認、結果・表彰で実走者訂正・推定補正・記録証の発行を試す。','練習データをやり直すときだけ「練習だけリセット」。同じ練習URLの全端末に反映される。リセット後は再ログイン。','本番に戻るときは「本番に戻る」または本番タブに切り替え、大会名と練習表示がないことを確認。'])],note:'練習用証書は配布不可。本番当日に練習する場合も、本番と練習のタブ・URL・コードを必ず区別する。'},
+    {title:'受付・チーム編成',sub:'04 / 本部・受付係',sections:[
+      sec('事前参加者名簿',['管理者 → 当日・出走準備 → ① 事前参加者名簿。Excelテンプレート（空欄／登録済み情報入り）をダウンロードできる。読み込みは新規追加のため、登録済みの行を重複して読み込まない。','手入力では氏名を追加。性別・年代は任意。年代は未就学、小学低学年（1・2年）、中学年（3・4年）、高学年（5・6年）、中学生、高校生、一般（～29歳）、一般（30歳～）。旧区分「小学生」は学年を確認。']),
+      sec('当日の編成',['欠席者と当日参加者を確認。② 本部でチーム編成でチーム数（1～30）を指定し「仮チーム・アクセスコードを作成」。既存チームがある場合は変更前に確認する。','くじ引き前に各チームの実物のゼッケン・テープに合わせて色を設定し、仮チーム用紙（QR・コード付き）を印刷する。','くじ引き後、名簿の所属をチーム番号で割り当てる。各チームのメンバーを確認し、仮用紙を代表者に配布。'])],note:'氏名だけ登録しても計測・記録証発行は可能。性別・年代の両方が有効な選手のみカテゴリー別表彰の対象。'},
+    {title:'チーム出走登録と本部承認',sub:'05 / チーム代表者・本部',sections:[
+      sec('各チームの操作',['配布されたQR、またはトップの「チーム出走登録」からチーム番号を選び、そのチームのアクセスコードでログイン。','メンバーを確認し、相談して正式チーム名とすべての区間の走者を選択。同一選手を複数区間に設定できる。出走回数を確認。','途中で「下書きを保存」、入力完了後「出走登録を提出」。未承認なら取り下げ・修正可能。承認後は本部へ連絡。']),
+      sec('本部の確認',['③ 出走準備・本部承認で提出状況を確認。出走順PDF（1チームA4・1枚）または正式チーム用紙を印刷し、配布。','チーム全員が予定走順を確認したら「配布・確認完了（承認）」。修正が必要なら差戻し、再提出・再印刷・再承認。','全チームが出走準備完了であることを確認。参考計測する場合はチーム代表端末で「チーム参考計測へ」。'])],note:'各チームの予定走順は競技前に確認する。競技中に交代した場合は紙に控え、終了後に管理者が実走者を訂正する。'},
+    {title:'本番スタートと計測',sub:'06 / 本部・計測A/B/C',sections:[
+      sec('本部がスタート',['概要で全チームの承認、計測スタッフの担当、端末同期・充電、計測地点を確認。「一斉スタート」を実際の号砲と合わせて1回押す。計測状態が「計測中」になったことを確認。']),
+      sec('各計測係が自分の端末で操作',['トップ → 計測係 → 運営計測係 → 担当A・B・C選択 → 本人のコード → 運営計測画面へ。スタート前にログイン済みでも構わない。計測中になるまで押さない。','通過するチーム番号・色を確認し、通過した瞬間に該当チームのボタンを1回押す。A/B/Cが全チームを独立して計測する。3名＝中央値、2名＝平均。新大会では1名のみ・短すぎる記録は確認待ち。','誤タップは最近の計測で取消・復元・チーム修正。正しい通過の確認待ちのみ本人または本部が確定する。']),
+      sec('参考計測・終了',['チーム参考計測は正式記録とは別保存。必要時のみ本部が採用。途中で走順や選手が変わった場合はチーム番号・区間・実走者を紙に控え、計測はチーム番号で継続。','全チームの終了を確認し、全端末が記録送信済みであることを確認して本部が「競技終了」。'])],note:'通信不良時はアプリを閉じたりデータを消したりせず、紙に通過時刻・チーム番号を記録し本部に報告する。'},
+    {title:'競技終了後の走者・タイムの訂正',sub:'07 / 本部・記録担当',sections:[
+      sec('実際に走った選手へ訂正',['結果・表彰 → 競技終了後の実走者訂正。チームを選び、予定走者・保存済み実走者・区間タイムを比較する。','変更区間で実際に走った選手を選択。名簿にない代走者は氏名・任意の性別／年代を入力して選択肢に追加し、該当区間で選ぶ。同じ人を複数区間に設定できる。','「実走者の訂正を保存」で内容を承認。予定走順・計測時刻は保護し、個人記録・表彰・証書・Excelに反映。元へ戻すには予定走者を選んで保存する。']),
+      sec('計測記録の照合・補正',['計測管理で確認待ちを確定または取消。生計測ログでチーム誤選択を修正、欠落は参考計測を照合して採用。正式通過の時刻修正はHH:MM:SS.mmmで入力。','結果・表彰と計測管理の発行前チェックに、速すぎる／遅すぎる候補、前後区間の異常、推定補正案が表示される。同じ選手の他区間、近い正常区間、距離を参考にする。','推定案は実測ではない。大会終了後に照合し「確認して推定補正案を採用」で承認。2区間合計・チーム総合は不変。推定補正の注記が証書にも入る。'])],note:'先に実走者を訂正すると、個人の比較記録を用いた補正案にも正しく反映される。公開済みの場合は訂正後に結果を確認し、証書を再発行。'},
+    {title:'結果・表彰・記録証の発行',sub:'08 / 本部・記録担当',sections:[
+      sec('正式結果と表彰候補',['結果・表彰でチーム正式順位・個人表彰候補を確認。表彰設定では表彰する賞を選択。個人賞は選手ごとの最速区間1本を使用し、全個人賞で1人1回のみ。同タイムは同順位。','性別・年齢区分の両方が有効な走者がカテゴリー別表彰対象。全体個人最速・チーム表彰は未設定でも対象。']),
+      sec('証書の発行',['個人記録証は複数区間でも1人1枚。発行ボタンの直前「個人記録証の順位表示」で区間順位・男女別順位・カテゴリー別順位をそれぞれ選択し保存。表彰項目とは別設定。','文面は未就学・小1～2、小3～4、小5～6、中学生、大人向けに調整。年代未設定は大人向け。児童生徒向けは読みやすい語句とふりがなを使用。','発行前タイムチェックを確認。必要に応じて正式結果・個人賞を公開し、表彰状、チーム記録賞、個人記録証を一括PDF・印刷。']),
+      sec('最終保存',['計測記録Excel出力（総合・区間・個人最速・生計測・参考計測・修正情報・実走者訂正）と現在大会JSONバックアップを保存。全端末未送信0件を確認し、最終版を保管。'])],note:'公開前に誤記録・欠落・走者・表彰対象を確認。証書は印刷プレビューで用紙A4縦・余白・ヘッダーとフッターOFFを確認。個人情報は適切に管理する。'},
+    {title:'補助機能・トラブル対応',sub:'09 / 本部・全係',sections:[
+      sec('お知らせ・ファンラン',['お知らせタブから対象・表示種別・本文を設定し掲示板に投稿。参加者・閲覧者はお知らせ・速報・公開された正式結果を閲覧。下に引いて更新も可能。','駅伝の従来申込方式を使う場合は申込・参加者から承認・差戻し。くじ引き方式と重複しないようにする。ファンランは受付QRまたは当日受付から登録して参加済みとし、参加証・メダルを発行。']),
+      sec('よくあるトラブル',['ログイン不可：担当・コード・通信を確認。連続誤入力の制限時は本部へ連絡。計測係は同じ担当を複数端末で使わない。','計測できない：本部で一斉スタートしたか、計測中か、チームが承認済みかを確認。練習の場合は同じ練習URLと共有同期状態を確認。','通信不良：紙の記録を残し、アプリを閉じず再接続を待つ。未送信0件を確認。印刷不可：ポップアップを許可し、PCのブラウザからPDF保存。']),
+      sec('保存・年度切替',['大会を変更する前にJSONとExcelを保存。過去大会は閲覧専用。復元と初期化は現在大会に影響する。ダミーデータ削除は対象だけを選び、バックアップ後に実行。'])],note:'不具合時は端末、画面、時刻、チーム番号を控えて事務局へ。アプリ更新後は最新マニュアルを再発行する。'}
   ];
   const pages=detailed?full:quick;
   const edition=detailed?'詳細版':'簡易版';
@@ -2323,7 +2475,7 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
   const date=cfg.eventDate||'未設定', assembly=cfg.assemblyTime||'未設定', venue=cfg.venue||'未設定', contact=cfg.contact||'大会事務局';
   const metadata=`<div class="meta"><span>開催日：${esc(date)}</span><span>集合：${esc(assembly)}</span><span>会場：${esc(venue)}</span><span>区間数：${esc(legs)}</span></div>`;
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(event)} 大会運営マニュアル ${edition}</title><style>
-@page{size:A4 portrait;margin:11mm 12mm}*{box-sizing:border-box}body{margin:0;color:#173249;background:#e8edf1;font-family:"Noto Sans CJK JP","Yu Gothic","Hiragino Sans",Meiryo,sans-serif;font-size:11pt;line-height:1.53;overflow-wrap:anywhere}.toolbar{position:sticky;top:0;z-index:5;background:#173249;color:white;padding:12px;display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap}.toolbar button{font:inherit;font-weight:bold;background:white;color:#173249;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}.sheet{width:210mm;min-height:297mm;padding:11mm 12mm;background:white;margin:12px auto;box-shadow:0 2px 12px #0002;display:flex;flex-direction:column}.eyebrow{font-size:9pt;font-weight:700;letter-spacing:.08em;color:#216d92}.header{border-bottom:2px solid #216d92;padding-bottom:3mm;margin-bottom:3mm}.header h1{font-size:17pt;margin:1mm 0;line-height:1.25}.header h2{font-size:14pt;margin:1mm 0;color:#214f69}.meta{display:flex;flex-wrap:wrap;gap:1mm 4mm;font-size:9pt;color:#40596b}.block{margin:0 0 2.6mm;break-inside:avoid}.block h3{font-size:12pt;background:#e9f2f6;border-left:3px solid #216d92;margin:0 0 1.2mm;padding:1.5mm 2mm}.block ul{margin:0;padding-left:5mm}.block li{padding-left:.6mm;margin:0 0 1.2mm}.note{border:1px solid #acbdc7;padding:2mm 3mm;background:#f6f8fa;font-size:10pt;margin-top:1mm;break-inside:avoid}.footer{border-top:1px solid #b7c6d1;padding-top:2mm;margin-top:auto;font-size:8pt;color:#40596b}.foot-row{display:flex;justify-content:space-between;gap:4mm;flex-wrap:wrap}.footer a{color:inherit}.quick{font-size:12pt}.quick .block{margin-bottom:4mm}.quick .block li{margin-bottom:2mm}.quick .header h1{font-size:20pt}.quick .header h2{font-size:15pt}@media screen and (max-width:850px){.sheet{width:100%;min-height:0;padding:18px;margin:10px auto}.footer{margin-top:16px}.toolbar{font-size:12px}}@media print{body{background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{display:none!important}.sheet{width:auto;min-height:274mm;margin:0;padding:0;box-shadow:none;break-after:page}.sheet:last-child{break-after:auto}.block{break-inside:avoid}.header{break-after:avoid}}
+@page{size:A4 portrait;margin:11mm 12mm}*{box-sizing:border-box}body{margin:0;color:#173249;background:#e8edf1;font-family:"Noto Sans CJK JP","Yu Gothic","Hiragino Sans",Meiryo,sans-serif;font-size:11pt;line-height:1.53;overflow-wrap:anywhere}.toolbar{position:sticky;top:0;z-index:5;background:#173249;color:white;padding:12px;display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap}.toolbar button{font:inherit;font-weight:bold;background:white;color:#173249;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}.sheet{width:210mm;min-height:297mm;padding:11mm 12mm;background:white;margin:12px auto;box-shadow:0 2px 12px #0002;display:flex;flex-direction:column}.eyebrow{font-size:9pt;font-weight:700;letter-spacing:.08em;color:#216d92}.header{border-bottom:2px solid #216d92;padding-bottom:3mm;margin-bottom:3mm}.header h1{font-size:17pt;margin:1mm 0;line-height:1.25}.header h2{font-size:14pt;margin:1mm 0;color:#214f69}.meta{display:flex;flex-wrap:wrap;gap:1mm 4mm;font-size:9pt;color:#40596b}.block{margin:0 0 2.6mm;break-inside:avoid}.block h3{font-size:12pt;background:#e9f2f6;border-left:3px solid #216d92;margin:0 0 1.2mm;padding:1.5mm 2mm}.block ul{margin:0;padding-left:5mm}.block li{padding-left:.6mm;margin:0 0 1.2mm}.note{border:1px solid #acbdc7;padding:2mm 3mm;background:#f6f8fa;font-size:10pt;margin-top:1mm;break-inside:avoid}.footer{border-top:1px solid #b7c6d1;padding-top:2mm;margin-top:auto;font-size:8pt;color:#40596b}.foot-row{display:flex;justify-content:space-between;gap:4mm;flex-wrap:wrap}.footer a{color:inherit}.quick{font-size:10.5pt}.quick .block{margin-bottom:2.8mm}.quick .block li{margin-bottom:1.2mm}.quick .header h1{font-size:20pt}.quick .header h2{font-size:15pt}@media screen and (max-width:850px){.sheet{width:100%;min-height:0;padding:18px;margin:10px auto}.footer{margin-top:16px}.toolbar{font-size:12px}}@media print{body{background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{display:none!important}.sheet{width:auto;min-height:274mm;margin:0;padding:0;box-shadow:none;break-after:page}.sheet:last-child{break-after:auto}.block{break-inside:avoid}.header{break-after:avoid}}
 </style></head><body><div class="toolbar"><button type="button" id="manualPrint">印刷・PDF保存</button><span>A4縦・ヘッダーとフッターOFF推奨</span></div>${pages.map((page,i)=>`<article class="sheet ${detailed?'detail':'quick'}"><header class="header"><div class="eyebrow">EKIDEN / 大会運営マニュアル ${edition}　${esc(page.sub)}</div><h1>${esc(event)}</h1><h2>${esc(page.title)}</h2>${metadata}</header>${page.sections.map(b=>`<section class="block"><h3>${esc(b.title)}</h3><ul>${b.items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></section>`).join('')}<aside class="note"><b>確認・注意：</b>${esc(page.note)}</aside><footer class="footer"><div>お問い合わせ：${esc(contact)}</div><div class="foot-row"><span>アプリ：${esc(appUrl)}</span><span>v${esc(version)} ｜ ${i+1} / ${pages.length}</span></div></footer></article>`).join('')}</body></html>`;
 }
 function openOperationsManual(detailed){
@@ -2371,10 +2523,10 @@ document.getElementById('hideRoleCodesBtn')?.addEventListener('click',hideRoleCo
 document.addEventListener('visibilitychange',()=>{if(document.hidden)hideRoleCodes();});
 function operatorGuideDocument(operators,codes,cfg,legs,version,url,qr){
   const event=esc(cfg.eventName||'駅伝大会');
-  const steps=[['ログイン・準備','QRを読み取るか下記URLを開く。「計測係」→「運営計測係」を選び、担当の記号と4桁コードを入力。「運営計測画面へ」を押す。'],['スタート前','担当・チーム番号・色・走順を確認。端末の充電と通信状態を確認し、画面を開いたまま本部の一斉スタートを待つ。'],['通過を計測する','選手が計測地点を通過した瞬間に、該当するチームのボタンを1回押す。チーム番号を声に出して確認し、他チームと取り違えない。'],['誤操作・記録確認','「最近の計測」の取消・復元・チーム修正で自分の記録を修正。1名のみ・短すぎる通過は確認待ち。正しい通過だけ本人または本部が確定する。'],['競技終了','最終走者の通過まで計測。通信と記録の送信状況を本部に確認してもらい、本部の指示後にログアウトする。']];
+  const steps=[['ログイン・準備','QRを読み取るか下記URLを開く。「計測係」→「運営計測係」を選び、担当の記号と4桁コードを入力。「運営計測画面へ」を押す。'],['スタート前','担当・チーム番号・色・走順を確認。端末の充電と通信状態を確認。本部の一斉スタートで「計測中」となってから計測する。ログインは開始前でも可能。練習では同じ練習URLを各自の端末で開き、本部が先に練習スタートする。'],['通過を計測する','選手が計測地点を通過した瞬間に、該当するチームのボタンを1回押す。チーム番号を声に出して確認し、他チームと取り違えない。'],['誤操作・記録確認','「最近の計測」の取消・復元・チーム修正で自分の記録を修正。1名のみ・短すぎる通過は確認待ち。正しい通過だけ本人または本部が確定する。'],['競技終了','最終走者の通過まで計測。通信と記録の送信状況を本部に確認してもらい、本部の指示後にログアウトする。']];
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>計測係専用操作案内</title><style>
   @page{size:A4 portrait;margin:11mm 12mm}*{box-sizing:border-box}body{margin:0;background:#e9eef3;color:#173249;font:11pt/1.45 "Noto Sans CJK JP","Yu Gothic",Meiryo,sans-serif;overflow-wrap:anywhere}.toolbar{position:sticky;top:0;background:#173249;color:white;text-align:center;padding:12px;z-index:2}.toolbar button{font:inherit;font-weight:bold;padding:7px 16px;border:0;border-radius:6px;cursor:pointer}.sheet{width:210mm;min-height:297mm;margin:12px auto;padding:11mm 12mm;background:white;box-shadow:0 2px 10px #0002}.eyebrow{font-size:9pt;color:#35677b;font-weight:bold;letter-spacing:.09em}h1{font-size:17pt;margin:1mm 0}h2{font-size:20pt;margin:1mm 0 2mm;line-height:1.2}.meta{font-size:9pt;border-bottom:2px solid #246c78;padding-bottom:3mm}.login{display:grid;grid-template-columns:1fr 1fr;gap:5mm;margin:4mm 0;align-items:center}.qr{text-align:center;font-size:9pt}.qr img{width:36mm;height:36mm;display:block;margin:0 auto 1mm}.pin{border:2px solid #246c78;border-radius:3mm;background:#f1f8f8;text-align:center;padding:3mm}.pin b{display:block;font-size:28pt;letter-spacing:.12em;line-height:1.35}.pin strong{display:block;font-size:15pt}.url{font-size:8pt;color:#395b6b;margin:1mm 0 3mm;overflow-wrap:anywhere}.step{display:grid;grid-template-columns:8mm 1fr;gap:2mm;margin:2mm 0;break-inside:avoid}.num{background:#246c78;color:white;border-radius:2mm;text-align:center;align-self:start;font-weight:bold;padding:1mm 0}.step h3{font-size:11pt;margin:0 0 .4mm}.step p{margin:0;font-size:10pt}.note{font-size:9.5pt;border-left:3px solid #b46a24;background:#fff6e9;padding:2mm 3mm;margin:3mm 0;break-inside:avoid}.footer{border-top:1px solid #b7c6d1;font-size:8pt;padding-top:2mm;display:flex;justify-content:space-between;gap:4mm}.private{font-size:9pt;font-weight:bold;color:#994820}@media screen and (max-width:800px){.sheet{width:100%;min-height:0;padding:16px;margin:8px 0}}@media print{body{background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{display:none}.sheet{width:auto;min-height:0;margin:0;padding:0;box-shadow:none;break-after:page}.sheet:last-child{break-after:auto}}
-  </style></head><body><div class="toolbar"><button id="operatorGuidePrint">印刷・PDF保存</button>　担当者本人にのみ配布</div>${operators.map(op=>`<article class="sheet"><header><div class="eyebrow">EKIDEN / 計測係専用・取扱注意</div><h1>${event}</h1><h2>計測係 ${esc(op)} 操作・ログイン案内</h2><div class="meta">開催日：${esc(cfg.eventDate||'未設定')}　集合：${esc(cfg.assemblyTime||'未設定')}　会場：${esc(cfg.venue||'未設定')}　全${esc(legs)}区間</div></header><div class="login"><div class="qr">${qr?`<img src="${esc(qr)}" alt="計測係ログインQR">`:'QRを生成できませんでした。下記URLを開いてください。'}ログイン用QR（コードは含みません）</div><div class="pin"><strong>担当：${esc(op)}</strong>アクセスコード<b>${esc(codes['operator:'+op])}</b><span class="private">本人以外に共有しない</span></div></div><div class="url">アプリ：${esc(url)}</div>${steps.map(([title,body],i)=>`<section class="step"><span class="num">${i+1}</span><div><h3>${esc(title)}</h3><p>${esc(body)}</p></div></section>`).join('')}<aside class="note"><b>通信トラブル：</b>アプリを閉じたりデータを消したりせず、紙に通過時刻・チーム番号を控えて本部へ連絡。再接続後の送信を確認。ログインに失敗したら繰り返し試さず本部に確認。</aside><aside class="note"><b>計測の考え方：</b>A・B・Cは全チームをそれぞれ独立して計測。3名の記録は中央値、2名は平均、1名はその値を使用。本部が記録を確認します。</aside><footer class="footer"><span>事務局：${esc(cfg.contact||'大会事務局')}</span><span>v${esc(version)} ｜ 計測${esc(op)}専用</span></footer></article>`).join('')}</body></html>`;
+  </style></head><body><div class="toolbar"><button id="operatorGuidePrint">印刷・PDF保存</button>　担当者本人にのみ配布</div>${operators.map(op=>`<article class="sheet"><header><div class="eyebrow">EKIDEN / 計測係専用・取扱注意</div><h1>${event}</h1><h2>計測係 ${esc(op)} 操作・ログイン案内</h2><div class="meta">開催日：${esc(cfg.eventDate||'未設定')}　集合：${esc(cfg.assemblyTime||'未設定')}　会場：${esc(cfg.venue||'未設定')}　全${esc(legs)}区間</div></header><div class="login"><div class="qr">${qr?`<img src="${esc(qr)}" alt="計測係ログインQR">`:'QRを生成できませんでした。下記URLを開いてください。'}ログイン用QR（コードは含みません）</div><div class="pin"><strong>担当：${esc(op)}</strong>アクセスコード<b>${esc(codes['operator:'+op])}</b><span class="private">本人以外に共有しない</span></div></div><div class="url">アプリ：${esc(url)}</div>${steps.map(([title,body],i)=>`<section class="step"><span class="num">${i+1}</span><div><h3>${esc(title)}</h3><p>${esc(body)}</p></div></section>`).join('')}<aside class="note"><b>通信トラブル：</b>アプリを閉じたりデータを消したりせず、紙に通過時刻・チーム番号を控えて本部へ連絡。再接続後の送信を確認。ログインに失敗したら繰り返し試さず本部に確認。</aside><aside class="note"><b>計測の考え方：</b>A・B・Cは全チームをそれぞれ独立して計測。3名の記録は中央値、2名は平均、新大会では1名または短すぎる記録は確認待ち。本部が記録を確認します。走者変更は紙に控え、競技終了後に本部が実走者を訂正します。</aside><footer class="footer"><span>事務局：${esc(cfg.contact||'大会事務局')}</span><span>v${esc(version)} ｜ 計測${esc(op)}専用</span></footer></article>`).join('')}</body></html>`;
 }
 async function openOperatorGuide(which){
   if(currentSession?.role!=='admin'||currentScreen!=='admin'){toast('管理者ログインが必要です');return;}
@@ -2450,7 +2602,7 @@ function renderAdmin(){
   const pill=document.getElementById('raceStatusPill');pill.textContent=statusLabel();pill.className='status-pill '+(state.meta.raceStatus==='running'?'running':state.meta.raceStatus==='finished'?'finished':'');
   document.getElementById('startRaceBtn').disabled=state.meta.raceStatus!=='before'||hasAnyRaceMeasurement();document.getElementById('finishRaceBtn').disabled=state.meta.raceStatus!=='running';
   renderEventSettings();renderEntryQr();renderFunRunQr();renderApplications();renderFunRunAdmin();renderTeamManagement();renderParticipantRosterAdmin();renderTeamFormationAdmin();renderTeamSetupStatusAdmin();
-  renderTeamCodes();renderTimingReview('admin');renderAdminPassLog();renderRawOfficialLog();renderTeamBackupLog();renderNoticeBoardAdmin();renderAwardsAdmin();renderCertificateSettings();renderEventManager();renderSyncStatus();renderProductionChecklist();
+  renderActualRunnerEditor();renderTeamCodes();renderTimingReview('admin');renderAdminPassLog();renderRawOfficialLog();renderTeamBackupLog();renderNoticeBoardAdmin();renderAwardsAdmin();renderCertificateSettings();renderEventManager();renderSyncStatus();renderProductionChecklist();
 }
 document.getElementById('createNewEventBtn')?.addEventListener('click',()=>createNewAnnualEvent());
 document.getElementById('startRaceBtn').addEventListener('click',()=>{
@@ -2488,7 +2640,7 @@ function renderAdminPassLog(){
   const rows=computedPasses().sort((a,b)=>b.officialAt-a.officialAt),el=document.getElementById('adminPassLog');if(!rows.length){el.innerHTML='<div class="empty-state">まだ正式通過記録はありません。</div>';return;}
   el.innerHTML=`<table class="data-table"><thead><tr><th>チーム</th><th>区間</th><th>走者</th><th>正式通過</th><th>区間タイム</th><th>根拠</th><th>状態</th><th>操作</th></tr></thead><tbody>${rows.map(p=>{
     const reason=p.source==='official'?p.usedRows.map(r=>`${r.operator}:${fmtTimeOfDay(r.at)}`).join(' / '):'チーム参考記録';const status=p.source==='team-adopted'?'参考記録採用':p.review?`差 ${p.spread}ms`:`${p.count}名計測`;
-    return `<tr><td>${teamColorMark(p.teamNo)}${esc(p.teamNo)} ${esc(p.teamName)}</td><td>${p.leg}/${getLegCount()}</td><td>${esc(runnerFor(p.teamNo,p.leg)?.name||'')}</td><td>${fmtTimeOfDay(p.officialAt)}${p.override?' *':''}</td><td>${fmtClock(lapTime(p))}${lapHasEstimatedPass(p,rows)?'<br><span class="estimate-chip">推定補正</span>':''}</td><td>${esc(reason)}</td><td>${esc(status)}${isEstimatedPass(p.eventId)?'<br><span class="estimate-chip">推定通過時刻</span>':''}</td><td><div class="pass-edit-actions"><button class="text-btn" data-edit-time="${esc(p.eventId)}">時刻修正</button><button class="text-btn" data-estimate-time="${esc(p.eventId)}">推定として修正</button>${p.override?`<button class="text-btn" data-toggle-estimate="${esc(p.eventId)}">${isEstimatedPass(p.eventId)?'推定注記を解除':'推定注記を付ける'}</button>`:''}${isActiveAdjacentProposal(state.overrides?.[p.eventId])&&state.meta?.raceStatus==='finished'?`<button class="text-btn" data-undo-pair="${esc(p.eventId)}">推定案の採用を取消</button>`:''}</div>${p.source==='team-adopted'?` <button class="text-btn" data-unadopt="${esc(p.eventId)}">採用取消</button>`:''}</td></tr>`;
+    return `<tr><td>${teamColorMark(p.teamNo)}${esc(p.teamNo)} ${esc(p.teamName)}</td><td>${p.leg}/${getLegCount()}</td><td>${esc(runnerFor(p.teamNo,p.leg)?.name||'')}${actualCorrectionsFor(getTeam(p.teamNo))[String(p.leg)]?'<br><span class="estimate-chip">実走者訂正</span>':''}</td><td>${fmtTimeOfDay(p.officialAt)}${p.override?' *':''}</td><td>${fmtClock(lapTime(p))}${lapHasEstimatedPass(p,rows)?'<br><span class="estimate-chip">推定補正</span>':''}</td><td>${esc(reason)}</td><td>${esc(status)}${isEstimatedPass(p.eventId)?'<br><span class="estimate-chip">推定通過時刻</span>':''}</td><td><div class="pass-edit-actions"><button class="text-btn" data-edit-time="${esc(p.eventId)}">時刻修正</button><button class="text-btn" data-estimate-time="${esc(p.eventId)}">推定として修正</button>${p.override?`<button class="text-btn" data-toggle-estimate="${esc(p.eventId)}">${isEstimatedPass(p.eventId)?'推定注記を解除':'推定注記を付ける'}</button>`:''}${isActiveAdjacentProposal(state.overrides?.[p.eventId])&&state.meta?.raceStatus==='finished'?`<button class="text-btn" data-undo-pair="${esc(p.eventId)}">推定案の採用を取消</button>`:''}</div>${p.source==='team-adopted'?` <button class="text-btn" data-unadopt="${esc(p.eventId)}">採用取消</button>`:''}</td></tr>`;
   }).join('')}</tbody></table>`;
   el.querySelectorAll('[data-edit-time]').forEach(b=>b.addEventListener('click',()=>editPassTime(b.dataset.editTime)));
   el.querySelectorAll('[data-estimate-time]').forEach(b=>b.addEventListener('click',()=>editPassTime(b.dataset.estimateTime,true)));
@@ -2891,7 +3043,7 @@ function buildRecordExcelSnapshot(exportedAt=Date.now()){
   }));
   add('区間別記録',['チーム番号','チーム名','区間','走者','距離 km','区間タイム','累積タイム','正式通過時刻 JST','根拠・状態','計測人数','最大差 ms'],[11,22,8,20,10,18,18,28,25,11,12],teams.flatMap(t=>Array.from({length:legs},(_,i)=>{
     const no=String(t.teamNo),leg=i+1,p=passMap.get(`${no}:${leg}`),r=runnerFor(no,leg)||{};
-    const source=p?(p.source==='team-adopted'?'参考採用':'運営計測')+(p.override?'・時刻修正':'')+(lapHasEstimatedPass(p,passes)?'・推定補正':'')+(p.review?'・要確認':''):'未計測';
+    const source=p?(p.source==='team-adopted'?'参考採用':'運営計測')+(p.override?'・時刻修正':'')+(lapHasEstimatedPass(p,passes)?'・推定補正':'')+(actualCorrectionsFor(t)[String(leg)]?'・実走者訂正':'')+(p.review?'・要確認':''):'未計測';
     return [no,t.teamName||'',leg,r.name||'',getLegDistance(leg),p?recordExcelDuration(lapTime(p)):null,elapsed(p?.officialAt),recordExcelStamp(p?.officialAt),source,p?(p.source==='team-adopted'?null:p.count):null,p&&p.source==='official'?p.spread:null];
   })));
   add('個人最速記録',['選手氏名','チーム番号','チーム名','性別','年齢区分','区間','距離 km','最速区間タイム'],[23,12,25,10,24,9,11,23],personalBestRecords().map(r=>[r.name,r.teamNo,r.teamName,r.sex,r.ageGroup,r.leg,getLegDistance(r.leg),recordExcelDuration(r.lap)]));
@@ -2904,6 +3056,8 @@ function buildRecordExcelSnapshot(exportedAt=Date.now()){
     return ['正式時刻修正',id,recordExcelStamp(v.officialAt),recordExcelStamp(v.updatedAt),active?'推定補正値（前後区間の推定案採用）':v.estimated===true?'推定補正値':'現在の修正値',
       audit?recordExcelStamp(audit.originalAt):'',audit?(audit.reference||[]).map(r=>r?.label||'').join('／'):''];
   }),...Object.entries(state.adoptions||{}).filter(([,v])=>v).map(([id,v])=>['参考記録採用',id,'',recordExcelStamp(v.adoptedAt),v.active?'採用中':'無効','',''])];
+  const actualRows=teams.flatMap(t=>Object.entries(actualCorrectionsFor(t)).map(([leg,v])=>[String(t.teamNo),t.teamName,Number(leg),plannedRunnerFor(t.teamNo,leg)?.name||'',v.runner?.name||'',v.runner?.sex||'',v.runner?.ageGroup||'',recordExcelStamp(v.changedAt)]));
+  add('実走者訂正',['チーム番号','チーム名','区間','予定走者','実走者','性別','年齢区分','訂正日時 JST'],[12,26,10,24,24,12,24,30],actualRows);
   add('修正・採用情報',['種類','通過イベントID','修正後時刻 JST','更新・採用時刻 JST','状態','推定案採用前の通過時刻 JST','推定案の参考記録'],[22,43,29,29,32,32,52],corrections);
   add('保存情報',['項目','内容'],[30,104],[['大会名',state.settings?.eventName||''],['年度',currentEventYear()],['開催日',state.settings?.eventDate||''],['出力日時 JST',recordExcelStamp(exportedAt)],['アプリバージョン',APP_VERSION],['競技状態',statusLabel()],['正式結果の公開状態',publish],['開始時刻 JST',recordExcelStamp(start)],['終了時刻 JST',recordExcelStamp(finish)],['通信状態',sync],['この端末の未送信件数',pendingQueue.length],['チーム数',teams.length],['区間数',legs],['正式通過記録数',passes.length],['運営側生計測件数',allOfficial.length],['チーム参考計測件数',allReference.length],['注意','端末が取得済みのデータの控えです。未同期の他端末の記録や完全に削除された記録は含まれません。取消済みの生計測は保管します。'],['注意','正式結果公開前・競技中の出力は暫定記録です。全端末同期後に再出力してください。'],['注意','未計測のタイムは空欄。タイムはミリ秒精度のExcel時間値。負値は要確認として表示。'],['保管','氏名を含むため事務局で保管。アクセスコード・連絡先は含みません。復元用には別途JSONを保存してください。']]);
   return sheets;
@@ -2934,6 +3088,7 @@ function buildRecordExcelWorkbook(sheets){
   return recordExcelZip(files);
 }
 function exportRecordExcel(){
+  if(!confirmSavedActualRunners())return;
   if(currentSession?.role!=='admin'){toast('管理者としてログインしてください');return;}
   try{
     const now=Date.now();const sheets=buildRecordExcelSnapshot(now),bytes=buildRecordExcelWorkbook(sheets);

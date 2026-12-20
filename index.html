@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.22" />
+  <link rel="stylesheet" href="styles.css?v=1.1.23" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -46,7 +46,7 @@
         </div>
 
         <section class="practice-room-panel" data-practice-only>
-          <h2>練習ルーム</h2><p>同じ練習URLを共有すると、スタッフ端末で練習の計測・確認ができます。実名や本番の参加者情報は入力しないでください。</p>
+          <h2>練習ルーム</h2><p><strong>① 本部1台でこのルームを開く → ② URL・QRを各スタッフの端末へ共有 → ③ 本部が練習スタート → ④ 各スタッフが担当A/B/Cで計測画面へ。</strong> 各端末で「練習・共有同期中」を確認してください。新しく練習モードを開くと別ルームになります。実名や本番の参加者情報は入力しないでください。</p>
           <div class="practice-room-share"><div id="practiceRoomQr"></div><div><label for="practiceShareUrl">練習専用URL</label><input id="practiceShareUrl" type="text" readonly /><button id="practiceCopyBtn" class="secondary-btn" type="button">URLをコピー</button></div></div>
           <p class="practice-pins">練習専用コード：管理者 <b>2468</b> ／ 計測A <b>2461</b> ／ B <b>2462</b> ／ C <b>2463</b>。初期チーム1～12のコードは1001～1012です。</p>
           <div class="action-row wrap"><strong>状態：<span id="practiceRaceStatus">開始前</span></strong><button class="primary-btn" id="practiceStartBtn" type="button">練習スタート</button><button class="secondary-btn" id="practiceFinishBtn" type="button">練習終了</button><button class="danger-btn" id="practiceResetBtn" type="button">練習だけリセット</button></div>
@@ -96,7 +96,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.22 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.23 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -349,6 +349,12 @@
             <button class="primary-btn" id="saveEventSettingsBtn">大会設定を保存</button>
           </article>
 
+          <article class="panel wide admin-tab-panel" data-admin-category="results">
+            <div class="panel-heading"><h2>競技終了後の実走者訂正</h2><span class="mini-badge">管理者</span></div>
+            <p class="hint">走順変更や代走があった場合は、結果公開・証書発行の前に実際に走った選手を選択してください。当初の走順・計測時刻は変更しません。</p>
+            <div id="actualRunnerEditor"></div>
+          </article>
+
           <article class="panel wide awards-admin-panel admin-tab-panel" data-admin-category="results">
             <div class="panel-heading"><h2>正式結果・表彰設定</h2><div class="action-row wrap"><span class="mini-badge" id="formalResultsBadge">非公開</span><span class="mini-badge" id="individualAwardsBadge">個人賞 非公開</span></div></div>
             <p class="hint">同じ選手が複数区間を走った場合は、その選手の最速ラップ1本だけを判定に使用します。また、全個人表彰を通して1人1回のみ受賞し、同じ人が別の賞でも上位になった場合は次の別の選手を繰り上げます。同タイムは同順位・同時受賞として扱います。</p>
@@ -390,16 +396,7 @@
                 <button class="primary-btn" id="saveCertificateSettingsBtn" type="button">証書設定を保存</button>
               </div>
             </div>
-            <fieldset class="record-rank-settings">
-              <legend>個人記録証の順位表示</legend>
-              <div class="record-rank-options">
-                <label><input type="checkbox" id="recordRank-overall" /> 区間順位 <small>同じ区間の全選手</small></label>
-                <label><input type="checkbox" id="recordRank-gender" /> 男女別順位 <small>同じ区間・性別</small></label>
-                <label><input type="checkbox" id="recordRank-category" /> カテゴリー別順位 <small>同じ区間・年代×性別</small></label>
-              </div>
-              <p class="hint">すべてオフにすると区間・距離・タイムのみを掲載します。性別または年代が未設定の選手は男女別・カテゴリー別の順位を掲載しません。表彰判定や公開結果・計測記録には影響しません。</p>
-              <div class="action-row wrap"><button class="primary-btn" id="saveRecordRankSettingsBtn" type="button" disabled>順位表示設定を保存</button><span class="hint" role="status" id="recordRankSettingsStatus">保存済みの設定で発行されます</span></div>
-            </fieldset>
+
             <div class="certificate-template-grid">
               <div class="certificate-template-card">
                 <div class="certificate-template-head"><h3>チーム表彰状</h3><span>総合順位</span></div>
@@ -433,6 +430,16 @@
               </div>
             </div>
             <div class="certificate-check" id="certificateTimeCheck" aria-live="polite"></div>
+            <fieldset class="record-rank-settings">
+              <legend>個人記録証の順位表示</legend>
+              <div class="record-rank-options">
+                <label><input type="checkbox" id="recordRank-overall" /> 区間順位 <small>同じ区間の全選手</small></label>
+                <label><input type="checkbox" id="recordRank-gender" /> 男女別順位 <small>同じ区間・性別</small></label>
+                <label><input type="checkbox" id="recordRank-category" /> カテゴリー別順位 <small>同じ区間・年代×性別</small></label>
+              </div>
+              <p class="hint">すべてオフにすると区間・距離・タイムのみを掲載します。性別または年代が未設定の選手は男女別・カテゴリー別の順位を掲載しません。表彰判定や公開結果・計測記録には影響しません。</p>
+              <div class="action-row wrap"><button class="primary-btn" id="saveRecordRankSettingsBtn" type="button" disabled>順位表示設定を保存</button><span class="hint" role="status" id="recordRankSettingsStatus">保存済みの設定で発行されます</span></div>
+            </fieldset>
             <div class="certificate-output-actions">
               <button class="primary-btn" id="printAwardCertificatesBtn" type="button">表彰状を一括PDF・印刷</button>
               <button class="secondary-btn" id="printTeamRecordCertificatesBtn" type="button">チーム記録賞を一括PDF・印刷</button>
@@ -590,7 +597,7 @@
             <p class="hint">現在の大会設定を反映したマニュアルを発行します。共通マニュアルと参加者向け案内にはアクセスコード・参加者名簿を掲載しません。計測係専用用紙には本人のコードのみ掲載します。</p>
             <div class="form-grid two">
               <section class="panel"><h3>簡易版（A4・1枚）</h3><p>当日の流れと、本部・チーム・計測係の基本操作を1枚にまとめています。</p><button class="primary-btn full" type="button" id="printQuickManualBtn">簡易版を発行</button></section>
-              <section class="panel"><h3>詳細版（A4・6ページ）</h3><p>事前準備、チーム編成、出走登録、計測、結果・表彰、トラブル対応までを掲載します。</p><button class="secondary-btn full" type="button" id="printDetailedManualBtn">詳細版を発行</button></section>
+              <section class="panel"><h3>詳細版（A4・9ページ）</h3><p>事前準備、スタッフ練習、チーム編成、出走登録、計測、実走者・タイム訂正、結果・表彰、トラブル対応までを掲載します。</p><button class="secondary-btn full" type="button" id="printDetailedManualBtn">詳細版を発行</button></section>
             </div>
             <section class="panel" style="margin-top:12px"><h3>参加者・参加チーム向け 当日の流れ（A4・1枚）</h3><p>受付・くじ引きから走順登録、承認、競技、表彰までを矢印でつないだ配布用ガイドです。</p><button class="secondary-btn full" type="button" data-print-participant-flow>参加者向け大会フローを発行</button></section>
             <section class="panel" style="margin-top:12px"><h3>計測係専用 操作・ログイン案内（A4・各1枚）</h3><p>担当者のアクセスコード、ログイン用QR、計測・取消・通信トラブル時の手順を掲載します。担当者本人にのみ配布してください。</p><div class="action-row wrap"><button class="secondary-btn" type="button" data-print-operator-guide="A">計測A用</button><button class="secondary-btn" type="button" data-print-operator-guide="B">計測B用</button><button class="secondary-btn" type="button" data-print-operator-guide="C">計測C用</button><button class="primary-btn" type="button" data-print-operator-guide="all">A〜C一括発行（3枚）</button></div></section>
@@ -747,6 +754,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.22"></script>
+  <script type="module" src="app.js?v=1.1.23"></script>
 </body>
 </html>
