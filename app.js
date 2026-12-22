@@ -11,7 +11,7 @@ const LOCK_STALE_MS = 90000;
 const HEARTBEAT_MS = 20000;
 const DEFAULT_NOTICE = '開会式は、体育館で10時からとなっています。参加者は、5分前にはお集まりください。';
 const DEFAULT_CODES = { admin:'1234' };
-const APP_VERSION='1.1.23';
+const APP_VERSION='1.1.24';
 const weakRolePin=code=>!/^\d{4}$/.test(code)||code==='1234'||/^(\d)\1{3}$/.test(code);
 const TEAM_COLORS={
   1:'#FA927E',2:'#78C7FC',3:'#F8CC76',4:'#9EE6B4',5:'#C1A6F9',
@@ -718,7 +718,7 @@ function startPracticeRace(){
 }
 function resetPracticeRoom(){
   if(!PRACTICE_MODE||!confirm('この練習ルームのチーム・記録をリセットします。同じ練習URLを開いているスタッフにも反映されます。本番には影響しません。'))return;
-  const seed=practiceSeedState();seed.meta.eventId+='-'+cryptoRandom(8);enqueuePracticeWrite('@reset',seed);currentSession=null;currentOperator=null;currentTeamNo=null;clearInterval(heartbeatTimer);go('top');toast('練習データをリセットしました');
+  const seed=practiceSeedState();seed.meta.eventId+='-'+cryptoRandom(8);enqueuePracticeWrite('@reset',seed);resetRecordVideoSettings();currentSession=null;currentOperator=null;currentTeamNo=null;clearInterval(heartbeatTimer);go('top');toast('練習データをリセットしました');
 }
 function renderPracticeUi(){
   if(!PRACTICE_MODE)return;
@@ -855,7 +855,7 @@ async function claimLock(kind,id){
 }
 function startHeartbeat(){clearInterval(heartbeatTimer);heartbeatTimer=setInterval(async()=>{if(!currentSession||!['operator','team'].includes(currentSession.role))return;const kind=currentSession.role==='operator'?'operators':'teams';if(supabaseMode&&supabaseReady)await sb.rpc('ekiden_claim_lock',{p_kind:kind,p_identifier:String(currentSession.id),p_device_id:DEVICE_ID});else queueWrite(`locks/${kind}/${currentSession.id}`,{deviceId:DEVICE_ID,lastSeen:syncedNow()});},HEARTBEAT_MS);}
 async function releaseCurrentLock(){
-  actualRunnerDraft=null;actualRunnerTeamNo='';recordRankDraft=null;legacyCleanupReview=null;const cleanupList=document.getElementById('legacyCleanupList');if(cleanupList)cleanupList.innerHTML='';const cleanupSummary=document.getElementById('legacyCleanupSummary');if(cleanupSummary)cleanupSummary.textContent='';const cleanupBtn=document.getElementById('executeLegacyCleanupBtn');if(cleanupBtn)cleanupBtn.disabled=true;
+  actualRunnerDraft=null;actualRunnerTeamNo='';recordRankDraft=null;resetRecordVideoSettings();legacyCleanupReview=null;const cleanupList=document.getElementById('legacyCleanupList');if(cleanupList)cleanupList.innerHTML='';const cleanupSummary=document.getElementById('legacyCleanupSummary');if(cleanupSummary)cleanupSummary.textContent='';const cleanupBtn=document.getElementById('executeLegacyCleanupBtn');if(cleanupBtn)cleanupBtn.disabled=true;
   hideRoleCodes();
   clearInterval(heartbeatTimer);heartbeatTimer=null;
   if(currentSession&&['operator','team'].includes(currentSession.role)){const kind=currentSession.role==='operator'?'operators':'teams';if(supabaseMode&&supabaseReady)await sb.rpc('ekiden_release_lock',{p_kind:kind,p_identifier:String(currentSession.id),p_device_id:DEVICE_ID});else {const path=`locks/${kind}/${currentSession.id}`;const cur=kind==='operators'?state.locks.operators?.[currentSession.id]:state.locks.teams?.[currentSession.id];if(cur?.deviceId===DEVICE_ID)queueWrite(path,null,true);}}
@@ -1254,11 +1254,83 @@ function confirmSavedRecordRanks(){
   if(!currentRecordRankDraft())return true;
   toast('個人記録証の順位表示設定を保存してから発行してください');return false;
 }
+// Video URLs are intentionally private to this admin's current tab/session.
+// Shared settings (including certificate settings) are readable by public app users.
+const RECORD_VIDEO_DEFAULT_CAPTION='QRコードを読み取ると、大会当日の動画をご覧いただけます。';
+let recordVideoDraft=null;
+function recordVideoState(){
+  if(currentSession?.role!=='admin')return {enabled:false,url:'',caption:RECORD_VIDEO_DEFAULT_CAPTION};
+  if(recordVideoDraft?.eventId!==currentEventId()){
+    recordVideoDraft={eventId:currentEventId(),enabled:false,url:'',caption:RECORD_VIDEO_DEFAULT_CAPTION};
+    clearRecordVideoPreview();
+  }
+  return recordVideoDraft;
+}
+function clearRecordVideoPreview(){
+  const box=document.getElementById('recordVideoQrPreview');if(box){box.replaceChildren();box.hidden=true;}
+}
+function resetRecordVideoSettings(){
+  recordVideoDraft=null;clearRecordVideoPreview();
+  const enabled=document.getElementById('recordVideoEnabled'),url=document.getElementById('recordVideoUrl'),caption=document.getElementById('recordVideoCaption');
+  if(enabled)enabled.checked=false;if(url)url.value='';if(caption)caption.value=RECORD_VIDEO_DEFAULT_CAPTION;
+  const fields=document.getElementById('recordVideoFields');if(fields)fields.hidden=true;
+}
+function canonicalRecordVideoUrl(value){
+  try{
+    const u=new URL(String(value||'').trim());
+    if(u.protocol!=='https:'||u.username||u.password||u.port)return '';
+    const host=u.hostname.toLowerCase(),parts=u.pathname.split('/').filter(Boolean);let id='';
+    if(host==='youtu.be'&&parts.length===1)id=parts[0];
+    else if(['youtube.com','www.youtube.com','m.youtube.com'].includes(host)){
+      if(u.pathname==='/watch')id=u.searchParams.get('v')||'';
+      else if(parts.length===2&&['shorts','live','embed'].includes(parts[0]))id=parts[1];
+    }
+    // Drop tracking parameters and encode just the video, never an arbitrary URL.
+    return /^[A-Za-z0-9_-]{11}$/.test(id)?'https://youtu.be/'+id:'';
+  }catch{return '';}
+}
+function renderRecordVideoSettings(){
+  const v=recordVideoState(),enabled=document.getElementById('recordVideoEnabled'),url=document.getElementById('recordVideoUrl'),caption=document.getElementById('recordVideoCaption'),fields=document.getElementById('recordVideoFields');
+  if(enabled)enabled.checked=v.enabled;if(fields)fields.hidden=!v.enabled;
+  if(url&&url.value!==v.url)url.value=v.url;
+  if(caption&&caption.value!==v.caption)caption.value=v.caption;
+}
+function editRecordVideoSettings(){
+  if(currentSession?.role!=='admin')return;
+  const v=recordVideoState();
+  v.enabled=document.getElementById('recordVideoEnabled')?.checked===true;
+  v.url=document.getElementById('recordVideoUrl')?.value||'';
+  v.caption=document.getElementById('recordVideoCaption')?.value||'';
+  clearRecordVideoPreview();renderRecordVideoSettings();
+}
+function prepareRecordVideo(){
+  const v=recordVideoState();if(!v.enabled)return null;
+  const url=canonicalRecordVideoUrl(v.url);
+  if(!url){toast('YouTube動画の共有URL（https://youtu.be/… または https://www.youtube.com/watch?v=…）を入力してください');return false;}
+  const caption=v.caption.trim().replace(/\s+/g,' ');
+  if(Array.from(caption).length>50){toast('動画の説明文は50文字以内で入力してください');return false;}
+  const qr=makeQrDataUrl(url,480,'#000000');
+  if(!qr||!qr.startsWith('data:image/png;')){toast('動画QRコードを生成できません。通信状態を確認して再読み込みし、URLを再入力してください');return false;}
+  return {url,qr,caption:caption||RECORD_VIDEO_DEFAULT_CAPTION};
+}
+function previewRecordVideoQr(){
+  const video=prepareRecordVideo();if(!video)return;
+  const box=document.getElementById('recordVideoQrPreview');if(!box)return;
+  box.innerHTML=`<img src="${esc(video.qr)}" alt="大会当日の動画QRコード"><div><strong>動画QRコード</strong><p>${esc(video.caption)}</p><a href="${esc(video.url)}" target="_blank" rel="noopener noreferrer">動画を別タブで確認</a><small>別のスマートフォンでも読み取りをお試しください。</small></div>`;
+  box.hidden=false;
+}
+function recordVideoCertificateHtml(video,level){
+  if(!video)return '';
+  const heading=level==='young'?'たいかいの どうが':level==='adult'?'大会当日の動画':recordRuby('大会','たいかい')+recordRuby('当日','とうじつ')+'の'+recordRuby('動画','どうが');
+  const caption=video.caption===RECORD_VIDEO_DEFAULT_CAPTION&&level==='young'?'QRコードを よみとると、たいかいの どうがが みられます。':video.caption;
+  return `<div class="cert-video"><a class="cert-video-qr" href="${esc(video.url)}" target="_blank" rel="noopener noreferrer" aria-label="YouTube動画を開く"><img src="${esc(video.qr)}" alt="大会動画のQRコード" /></a><div class="cert-video-copy"><strong>${heading}</strong><span>YouTube</span><p>${esc(caption)}</p></div></div>`;
+}
 function renderCertificateSettings(){
   const cfg=certificateConfig();
   const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v??'';};
   set('certificateOrganizerName',cfg.organizerName);set('certificateIssuerName',cfg.issuerName);set('certificateSealMode',cfg.sealMode||'text');set('certificateSealText',cfg.sealText||'');
   renderRecordRankSettings();
+  renderRecordVideoSettings();
   renderCertificateTimeCheck();
   ['teamAward','teamRecordAward','individualAward','recordCertificate','funRunAward'].forEach(kind=>{
     const img=document.getElementById(`${kind}TemplatePreview`),st=document.getElementById(`${kind}TemplateStatus`);if(img)img.src=certificateTemplateUrl(kind);if(st)st.textContent=cfg.templates?.[kind]?'アップロード済みテンプレート':'標準テンプレート';
@@ -1294,7 +1366,7 @@ function certificateGuideZones(kind){
  const recipient=[33,90,144,22,'チーム名・敬称（下線を含む）'];
  if(kind==='teamAward'||kind==='teamRecordAward')return [title,[24,65,162,15,'順位・完走記録'],recipient,[27,123,156,17,'総合記録'],[28,149,154,48,'表彰本文（大会名を含む）'],...(kind==='teamRecordAward'?[[28,213,154,10,'総合記録が推定値の場合の注記']]:[]),...foot];
  if(kind==='individualAward')return [title,[24,65,162,18,'個人賞カテゴリー'],[33,90,144,22,'選手氏名・敬称（下線を含む）'],[27,112,156,10,'チーム名・区間'],[27,123,156,17,'記録'],[28,149,154,48,'表彰本文（大会名を含む）'],...foot];
- if(kind==='recordCertificate')return [[24,44,162,21,'タイトル（記録証）'],[27,71,156,12,'チーム名'],[33,86,144,24,'選手氏名・敬称'],[32,116,146,66,'全出走区間の記録表（区間・距離・タイム・選択した順位）'],[28,187,154,9,'推定補正がある場合の注記'],[28,201,154,31,'本文（年代別・ふりがなを含む）'],[30,234,150,11,'日付'],[40,246,144,26,'主催者・発行者・印（右側）']];
+ if(kind==='recordCertificate')return [[24,44,162,21,'タイトル（記録証）'],[27,71,156,12,'チーム名'],[33,86,144,24,'選手氏名・敬称'],[32,116,146,66,'全出走区間の記録表（区間・距離・タイム・選択した順位）'],[28,187,154,9,'推定補正がある場合の注記'],[28,201,154,31,'本文（年代別・ふりがなを含む）'],[30,234,150,11,'日付'],...(recordVideoState().enabled?[[24,246,74,34,'動画QR＋説明（任意）'],[101,246,83,34,'主催者・発行者・印']]:[[40,246,144,26,'主催者・発行者・印（右側）']])];
  if(kind==='funRunAward')return [[36,23,138,9,'英字見出し'],[24,33,162,23,'タイトル（がんばったで賞等）'],[27,66,156,15,'ファンラン名'],[32,89,146,24,'参加者氏名・敬称（下線を含む）'],[26,127,158,50,'本文'],[28,229,154,13,'日付'],[32,243,156,26,'主催者・発行者・印（右側）']];
  return [];
 }
@@ -1393,7 +1465,7 @@ function recordCertificateWording(data,eventName){
   return {level,title:level==='adult'?'記録証':recordRuby('記録証','きろくしょう'),honorific:level==='young'||level==='middle'||level==='upper'?'さん':'殿',body:variants[level].join('<br>')};
 }
 
-function certificatePageHtml(kind,data){
+function certificatePageHtml(kind,data,recordVideo=null){
   const cfg=certificateConfig(),eventName=state.settings?.eventName||'駅伝大会',bg=certificateTemplateUrl(kind);
   if(kind==='teamAward')return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content team-award"><div class="cert-title">表彰状</div><div class="cert-subtitle">${esc(certificateRankLabel(data.rank||1))}</div><div class="cert-recipient">${esc(data.teamName||'チーム名')} <small>殿</small></div><div class="cert-record">総合記録　${esc(data.total||'--:--:--')}</div><div class="cert-body">あなたのチームは「${esc(eventName)}」において<br>頭書の成績を収められました<br>よってその健闘をたたえ ここに表彰します</div>${certificateCommonFoot(cfg)}</div></section>`;
   if(kind==='teamRecordAward')return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content team-award team-record-award"><div class="cert-title">記録賞</div><div class="cert-subtitle">完走記録</div><div class="cert-recipient">${esc(data.teamName||'チーム名')} <small>殿</small></div><div class="cert-record">総合記録　${esc(data.total||'--:--:--')}</div><div class="cert-body">あなたのチームは「${esc(eventName)}」を<br>力を合わせて完走しました<br>その記録と健闘をたたえ ここに証します</div>${data.estimatedTotal?'<div class="cert-estimate-note team-estimate-note">※総合記録には推定補正値を使用しています。</div>':''}${certificateCommonFoot(cfg)}</div></section>`;
@@ -1404,7 +1476,7 @@ function certificatePageHtml(kind,data){
     return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content funrun-award"><div class="funrun-kicker">FUN RUN CERTIFICATE</div><div class="cert-title">${esc(state.settings?.funRunCertificateTitle||'がんばったで賞')}</div><div class="cert-team">${esc(state.settings?.funRunTitle||'ファンラン')}</div><div class="cert-recipient">${esc(data.name||'さんかしゃ')} <small>さん</small></div><div class="cert-body">げんきいっぱい はしって<br>さいごまで よく がんばりました<br>すてきな ちょうせんを ここに たたえます</div>${certificateCommonFoot(cfg)}</div></section>`;
   }
   const wording=recordCertificateWording(data,eventName);
-  return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content record-certificate record-wording-${wording.level}"><div class="cert-title">${wording.title}</div><div class="cert-team">${esc(data.teamName||'チーム名')}</div><div class="cert-recipient">${esc(data.name||'選手名')} <small>${wording.honorific}</small></div>${recordCertificateTableHtml(data,cfg.recordRanks)}${(data.records||[data]).some(r=>r.estimated)?'<div class="cert-estimate-note">※印の区間タイムは、計測記録等に基づく推定補正値です。</div>':''}<div class="cert-body compact">${wording.body}</div>${certificateCommonFoot(cfg)}</div></section>`;
+  return `<section class="cert-page"><img class="cert-bg" src="${esc(bg)}" /><div class="cert-content record-certificate record-wording-${wording.level}${recordVideo?' record-with-video':''}"><div class="cert-title">${wording.title}</div><div class="cert-team">${esc(data.teamName||'チーム名')}</div><div class="cert-recipient">${esc(data.name||'選手名')} <small>${wording.honorific}</small></div>${recordCertificateTableHtml(data,cfg.recordRanks)}${(data.records||[data]).some(r=>r.estimated)?'<div class="cert-estimate-note">※印の区間タイムは、計測記録等に基づく推定補正値です。</div>':''}<div class="cert-body compact">${wording.body}</div>${recordVideoCertificateHtml(recordVideo,wording.level)}${certificateCommonFoot(cfg)}</div></section>`;
 }
 function certificatePrintStyles(){return `
 @page{size:A4 portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#e7edf3;font-family:"Yu Mincho","Hiragino Mincho ProN","Noto Serif JP",serif;color:#172b3c;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{position:sticky;top:0;z-index:5;padding:10px;background:#102b47;color:#fff;text-align:center;font-family:sans-serif}.toolbar button{border:0;border-radius:8px;padding:9px 18px;font-weight:800;cursor:pointer}.cert-page{width:210mm;height:297mm;position:relative;margin:12px auto;background:#fff;overflow:hidden;page-break-after:always;box-shadow:0 8px 28px #0002}.cert-page:last-child{page-break-after:auto}.cert-bg{position:absolute;inset:0;width:210mm;height:297mm;object-fit:fill}.cert-content{position:absolute;inset:0;text-align:center}.cert-title{position:absolute;top:40mm;left:24mm;right:24mm;height:17mm;display:flex;align-items:center;justify-content:center;font-size:13.5mm;font-weight:700;line-height:1;letter-spacing:.13em;color:#1e3550}.cert-subtitle{position:absolute;top:67mm;left:25mm;right:25mm;font-size:8mm;font-weight:700;color:#9b752d}.cert-recipient{position:absolute;top:92mm;left:35mm;right:35mm;min-height:16mm;display:flex;align-items:center;justify-content:center;font-size:9.2mm;font-weight:700;border-bottom:.3mm solid #788795;padding-bottom:1.8mm}.cert-recipient small{font-size:4.5mm;font-weight:500;margin-left:2mm}.cert-detail{position:absolute;top:113mm;left:28mm;right:28mm;font-size:4.6mm}.cert-record{position:absolute;top:125mm;left:28mm;right:28mm;font-size:6.8mm;font-weight:700;color:#183d63}.cert-body{position:absolute;top:151mm;left:30mm;right:30mm;font-size:5.8mm;line-height:2.0}.team-award .cert-body,.individual-award .cert-body{font-size:6.7mm;line-height:2.1}.cert-body.compact{top:205mm;font-size:5.9mm}.cert-date{position:absolute;top:232mm;left:30mm;right:30mm;font-size:4.2mm}.cert-issuer{position:absolute;top:243mm;left:42mm;right:28mm;min-height:22mm;font-size:4.6mm;display:flex;align-items:center;justify-content:flex-end;gap:4mm}.cert-issuer span{font-size:4mm}.cert-issuer strong{font-size:4.8mm}.cert-seal-image{width:18mm;height:18mm;object-fit:contain}.cert-seal-text{--seal-cols:2;--seal-rows:2;position:relative;width:18mm;height:18mm;border:.9mm solid #a91f25;color:#a91f25;display:grid;place-items:center;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:4.1mm;font-weight:900;line-height:1;background:rgba(255,255,255,.18);box-shadow:inset 0 0 0 .4mm #a91f25;padding:1.6mm}.cert-seal-text:after{content:"";position:absolute;inset:.75mm;border:.25mm solid rgba(169,31,37,.8);pointer-events:none}.seal-glyph-grid{width:100%;height:100%;display:grid;grid-template-columns:repeat(var(--seal-cols),1fr);grid-template-rows:repeat(var(--seal-rows),1fr);align-items:center;justify-items:center}.seal-glyph-grid i{font-style:normal;line-height:1}.cert-team{position:absolute;top:74mm;left:28mm;right:28mm;font-size:5.2mm}.record-certificate{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#163d62}.record-certificate .cert-title{top:46mm;height:17mm;font-size:13mm;letter-spacing:.11em;color:#173f65}.record-certificate .cert-team{top:73mm;font-size:5.4mm;font-weight:800;color:#3d6f99}.record-certificate .cert-recipient{top:88mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;color:#152f49;font-size:8.8mm;border-bottom:none;padding-bottom:0}.record-table{position:absolute;top:118mm;left:34mm;right:34mm;font-size:4.5mm;text-align:left;border:.32mm solid #a9cbea;border-radius:4mm;overflow:hidden;background:rgba(255,255,255,.82)}.record-table>div{display:grid;grid-template-columns:1fr 1.35fr;gap:7mm;padding:1.2mm 4mm;min-height:var(--record-single-row,15mm);align-items:center}.record-table>div+div{border-top:.22mm solid #c7dceb}.record-table strong{text-align:right;font-size:5mm;color:#113e68}/* Multiple legs: one row per recorded leg. Up to 30 legs fit in the same guide region. */
@@ -1419,7 +1491,7 @@ function certificatePrintStyles(){return `
 .record-leg-list tbody th{font-weight:600}
 .record-leg-list strong{font-weight:800;color:#113e68}
 .record-leg-list small{font-size:.75em;font-weight:400}
-.cert-estimate-note{position:absolute;top:188mm;left:28mm;right:28mm;font-size:3.1mm;line-height:1.3;text-align:center;color:#43586b}.team-estimate-note{top:214mm}.record-estimate-mark{font-size:.7em;line-height:0;vertical-align:super}.record-certificate .cert-body.compact{top:203mm;bottom:65mm;font-size:4.45mm;line-height:1.65;display:block;overflow-wrap:anywhere}.record-certificate .cert-body.compact rt{font-size:.47em;line-height:1}.record-certificate:not(.record-wording-adult) .cert-title{font-size:11.5mm;line-height:1.12;top:44mm;height:21mm}.record-certificate .cert-title rt{font-size:.4em;letter-spacing:0}.record-certificate .cert-date{top:236mm}.record-certificate .cert-issuer{top:247mm}.funrun-kicker{position:absolute;top:25mm;left:38mm;right:38mm;font-family:Arial,sans-serif;font-size:3mm;font-weight:700;letter-spacing:.24em;color:#668f79}.funrun-award{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#38584a}.funrun-award .cert-title{top:35mm;height:19mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:15mm;color:#3e765e;letter-spacing:.035em}.funrun-award .cert-team{top:68mm;font-size:5.8mm;color:#7c6b3d;letter-spacing:.10em;font-weight:800}.funrun-award .cert-recipient{top:91mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:10.8mm;border-bottom:.35mm solid #9fb5a7;color:#284f3d}.funrun-award .cert-body{top:129mm;left:28mm;right:28mm;font-size:7.1mm;line-height:2.05;font-weight:600}.funrun-award .cert-date{top:231mm;font-size:5.2mm;font-weight:700}.funrun-award .cert-issuer{top:245mm;left:34mm;right:24mm;font-size:5.2mm}.funrun-award .cert-issuer span{font-size:4.8mm}.funrun-award .cert-issuer strong{font-size:5.6mm}.funrun-standard .cert-recipient{top:101mm;left:30mm;right:30mm;min-height:20mm;font-size:11.2mm;border-bottom:none;padding-bottom:0;color:#0f5a35;font-family:"Yu Mincho","Hiragino Mincho ProN",serif}.funrun-standard .cert-recipient small{font-size:5.5mm;color:#0f5a35}.funrun-standard .cert-date{top:216mm;font-size:5.8mm;font-weight:700;color:#0f5a35}.funrun-standard .cert-issuer{top:237mm;left:28mm;right:26mm;min-height:25mm;color:#0f5a35;gap:5mm}.funrun-standard .cert-issuer span{font-size:5.4mm;font-weight:700}.funrun-standard .cert-issuer strong{font-size:5.8mm;font-weight:800}.funrun-standard .cert-seal-image,.funrun-standard .cert-seal-text{width:19mm;height:19mm}@media print{body{background:#fff}.toolbar{display:none}.cert-page{margin:0;box-shadow:none}}`}
+.cert-estimate-note{position:absolute;top:188mm;left:28mm;right:28mm;font-size:3.1mm;line-height:1.3;text-align:center;color:#43586b}.team-estimate-note{top:214mm}.record-estimate-mark{font-size:.7em;line-height:0;vertical-align:super}.record-certificate .cert-body.compact{top:203mm;bottom:65mm;font-size:4.45mm;line-height:1.65;display:block;overflow-wrap:anywhere}.record-certificate .cert-body.compact rt{font-size:.47em;line-height:1}.record-certificate:not(.record-wording-adult) .cert-title{font-size:11.5mm;line-height:1.12;top:44mm;height:21mm}.record-certificate .cert-title rt{font-size:.4em;letter-spacing:0}.record-certificate .cert-date{top:236mm}.record-certificate .cert-issuer{top:247mm}.record-with-video .cert-issuer{left:101mm;right:26mm;top:246mm;min-height:32mm;display:grid;grid-template-columns:minmax(0,1fr) 18mm;grid-template-rows:auto auto;gap:1mm 3mm;align-content:center;align-items:center;text-align:right;overflow-wrap:anywhere}.record-with-video .cert-issuer>span:not(.cert-seal-text),.record-with-video .cert-issuer>strong{grid-column:1;font-size:3.7mm;min-width:0;line-height:1.25}.record-with-video .cert-issuer>span:not(.cert-seal-text){grid-row:1}.record-with-video .cert-issuer>strong{grid-row:2}.record-with-video .cert-seal-image,.record-with-video .cert-seal-text{grid-column:2;grid-row:1 / span 2}.record-with-video .cert-issuer:not(:has(.cert-seal-image,.cert-seal-text)){grid-template-columns:minmax(0,1fr)}.record-with-video .cert-video{position:absolute;top:246mm;left:24mm;width:74mm;height:32mm;display:grid;grid-template-columns:32mm 1fr;align-items:center;gap:3mm;text-align:left;font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#173e60}.cert-video-qr{display:block;width:32mm;height:32mm;padding:4.5mm;background:#fff;box-sizing:border-box}.cert-video-qr img{display:block;width:100%;height:100%;image-rendering:pixelated}.cert-video-copy{min-width:0;font-size:3.05mm;line-height:1.35;overflow-wrap:anywhere}.cert-video-copy strong{display:block;font-size:3.35mm;line-height:1.2}.cert-video-copy rt{font-size:.48em}.cert-video-copy span{display:block;font-size:2.7mm;color:#43586b;margin:.6mm 0}.cert-video-copy p{margin:0;line-height:1.35}.funrun-kicker{position:absolute;top:25mm;left:38mm;right:38mm;font-family:Arial,sans-serif;font-size:3mm;font-weight:700;letter-spacing:.24em;color:#668f79}.funrun-award{font-family:"Yu Gothic","Hiragino Sans",sans-serif;color:#38584a}.funrun-award .cert-title{top:35mm;height:19mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:15mm;color:#3e765e;letter-spacing:.035em}.funrun-award .cert-team{top:68mm;font-size:5.8mm;color:#7c6b3d;letter-spacing:.10em;font-weight:800}.funrun-award .cert-recipient{top:91mm;left:34mm;right:34mm;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:10.8mm;border-bottom:.35mm solid #9fb5a7;color:#284f3d}.funrun-award .cert-body{top:129mm;left:28mm;right:28mm;font-size:7.1mm;line-height:2.05;font-weight:600}.funrun-award .cert-date{top:231mm;font-size:5.2mm;font-weight:700}.funrun-award .cert-issuer{top:245mm;left:34mm;right:24mm;font-size:5.2mm}.funrun-award .cert-issuer span{font-size:4.8mm}.funrun-award .cert-issuer strong{font-size:5.6mm}.funrun-standard .cert-recipient{top:101mm;left:30mm;right:30mm;min-height:20mm;font-size:11.2mm;border-bottom:none;padding-bottom:0;color:#0f5a35;font-family:"Yu Mincho","Hiragino Mincho ProN",serif}.funrun-standard .cert-recipient small{font-size:5.5mm;color:#0f5a35}.funrun-standard .cert-date{top:216mm;font-size:5.8mm;font-weight:700;color:#0f5a35}.funrun-standard .cert-issuer{top:237mm;left:28mm;right:26mm;min-height:25mm;color:#0f5a35;gap:5mm}.funrun-standard .cert-issuer span{font-size:5.4mm;font-weight:700}.funrun-standard .cert-issuer strong{font-size:5.8mm;font-weight:800}.funrun-standard .cert-seal-image,.funrun-standard .cert-seal-text{width:19mm;height:19mm}@media print{body{background:#fff}.toolbar{display:none}.cert-page{margin:0;box-shadow:none}}`}
 function openCertificatePages(pages,title='証書プレビュー'){
   if(PRACTICE_MODE){title='【練習】'+title;pages=pages.map(page=>page.replace('<section class="cert-page">','<section class="cert-page"><div style="position:absolute;z-index:9;right:12mm;top:12mm;border:2px solid #b45309;color:#b45309;padding:2mm;font:bold 14pt sans-serif">練習用・配布不可</div>'));}
   if(!pages.length){toast('出力できるデータがありません');return;}const w=window.open('','_blank');if(!w){toast('ポップアップを許可してください');return;}w.document.open();w.document.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${certificatePrintStyles()}</style></head><body><div class="toolbar"><button onclick="window.print()">PDF・印刷</button>　${esc(title)}（${pages.length}枚）</div>${pages.join('')}</body></html>`);w.document.close();
@@ -1453,7 +1525,8 @@ async function previewCertificate(kind){
   if(kind==='recordCertificate'&&!confirmSavedRecordRanks())return;
   const samples=kind==='recordCertificate'?['小学低学年（1・2年）','小学中学年（3・4年）','小学高学年（5・6年）','中学生',''].map(ageGroup=>({...sampleCertificateData(kind),ageGroup})): [sampleCertificateData(kind)];
   if(kind==='recordCertificate'&&getLegCount()>1)samples.push({...multiRecordCertificateSample(),ageGroup:'小学高学年（5・6年）'});
-  openCertificatePages(samples.map(data=>certificatePageHtml(kind,data)),'証書サンプル');
+  const video=kind==='recordCertificate'?prepareRecordVideo():null;if(video===false)return;
+  openCertificatePages(samples.map(data=>certificatePageHtml(kind,data,video)),'証書サンプル');
 }
 function allRunnerCertificateRecords(){
   const passes=computedPasses().slice().sort((a,b)=>naturalCompare(a.teamNo,b.teamNo)||a.leg-b.leg),rankBuckets=new Map(),groups=new Map();
@@ -1493,7 +1566,7 @@ async function printTeamRecordCertificates(){
 }
 async function printRecordCertificates(){
   if(!confirmSavedActualRunners()||!confirmSavedRecordRanks())return;
-  await refreshCertificateAssetUrls();if(!confirmSavedActualRunners()||!confirmSavedRecordRanks()||!confirmCertificateTimeCheck())return;let records=allRunnerCertificateRecords();if(!records.length){records=[sampleCertificateData('recordCertificate')];toast('正式記録がないためサンプルを出力します');}openCertificatePages(records.map(r=>certificatePageHtml('recordCertificate',r)),'個人記録証');
+  await refreshCertificateAssetUrls();if(!confirmSavedActualRunners()||!confirmSavedRecordRanks())return;const video=prepareRecordVideo();if(video===false||!confirmCertificateTimeCheck())return;let records=allRunnerCertificateRecords();if(!records.length){records=[sampleCertificateData('recordCertificate')];toast('正式記録がないためサンプルを出力します');}openCertificatePages(records.map(r=>certificatePageHtml('recordCertificate',r,video)),'個人記録証');
 }
 
 async function printFunRunCertificates(onlyAttended=true){
@@ -1957,11 +2030,11 @@ function printTeamGuide(teamNos){
 function teamAppLoginUrl(teamNo=''){
   const u=modeAppUrl('timer-login');u.searchParams.set('role','team');if(teamNo)u.searchParams.set('team',String(teamNo));return u.toString();
 }
-function makeQrDataUrl(text,size=220){
+function makeQrDataUrl(text,size=220,colorDark='#123c62'){
   if(!window.QRCode)return '';
   const box=document.createElement('div');box.style.position='fixed';box.style.left='-10000px';box.style.top='-10000px';document.body.appendChild(box);
   try{
-    new window.QRCode(box,{text:String(text),width:size,height:size,colorDark:'#123c62',colorLight:'#ffffff',correctLevel:window.QRCode.CorrectLevel.M});
+    new window.QRCode(box,{text:String(text),width:size,height:size,colorDark,colorLight:'#ffffff',correctLevel:window.QRCode.CorrectLevel.M});
     const canvas=box.querySelector('canvas'),img=box.querySelector('img');return canvas?.toDataURL('image/png')||img?.src||'';
   }catch(e){console.warn('QR generation failed',e);return '';}finally{box.remove();}
 }
@@ -2433,11 +2506,11 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
     sec('01　事前練習（本番とは別）',['本部の1台で「スタッフ練習モード」を開き、練習URL・QRを各スタッフに共有。各人は自分の端末で同じURLを開き、共有同期中を確認。','本部がトップの「練習スタート」を押す → 各計測係は自分の担当A/B/Cでログイン → 同じチームをほぼ同時に1回ずつ計測。練習終了後は「練習終了」。']),
     sec('02　当日・出走準備',['本部：名簿確認・欠席処理 → 仮チーム作成 → チーム色・QR付き仮用紙印刷 → くじ引き → 選手振分。','チーム：番号とコードでログイン → 正式名・全区間の走者を入力 → 提出。本部：正式用紙を配布し確認後に承認。']),
     sec('03　競技・計測',['本部：概要の「一斉スタート」を実際の合図に合わせて1回押す。計測係：各自の端末で担当A/B/Cにログインし、状態が計測中になったら通過瞬間に該当チームを1回押す。','誤タップは最近の計測から取消・復元・チーム修正。単独・短すぎる通過は確認待ち。走順変更・代走は紙に控える。']),
-    sec('04　競技終了後・結果',['本部：「競技終了」→ 計測管理で確認待ち・異常記録を照合 → 結果・表彰で実走者を訂正 → 表彰候補を確認。推定補正は根拠と合計を確認して承認。','順位表示設定を保存し、正式結果・個人賞を必要に応じて公開。表彰状・記録証を発行し、Excel・JSONを最終保存。'])],note:'すべての端末で未送信0件を確認。本番用URLと練習用URLを混同しない。性別・年齢区分は任意。両方が登録された選手のみカテゴリー別表彰の対象。'}];
+    sec('04　競技終了後・結果',['本部：「競技終了」→ 計測管理で確認待ち・異常記録を照合 → 結果・表彰で実走者を訂正 → 表彰候補を確認。推定補正は根拠と合計を確認して承認。','順位表示設定を保存し、正式結果・個人賞を必要に応じて公開。表彰状・記録証を発行（動画QRは必要な場合のみ設定）し、Excel・JSONを最終保存。'])],note:'すべての端末で未送信0件を確認。本番用URLと練習用URLを混同しない。性別・年齢区分は任意。両方が登録された選手のみカテゴリー別表彰の対象。'}];
   const full=[
     {title:'事前準備と大会設定',sub:'01 / 本部・管理者',sections:[
       sec('大会の準備',['管理者コードでログイン → 大会設定 → 年度別大会管理で対象大会を確認。新年度のみ新大会を作成する。旧大会は過去大会として保存される。','大会・申込設定で大会名・日付・集合・会場・事務局・区間数（1～30）・区間距離を保存。駅伝申込、ファンラン機能は運営方式に合わせる。']),
-      sec('アクセスコード・帳票',['大会設定で管理者・計測A/B/Cの4桁コードを確認・変更。初期コードを変更し、別端末でログイン確認後に「初期コード変更済みを確認」。','マニュアルタブの計測係専用用紙（本人のコード・QR付き）を各担当者へ個別配布。共通マニュアルでは本番コードを公開しない。','結果・表彰で表彰項目と個人記録証の順位表示を別々に設定。証書テンプレート・主催名・発行者・印を設定。Canvaで背景を作る場合は文字配置ガイドPNGを用いる。']),
+      sec('アクセスコード・帳票',['大会設定で管理者・計測A/B/Cの4桁コードを確認・変更。初期コードを変更し、別端末でログイン確認後に「初期コード変更済みを確認」。','マニュアルタブの計測係専用用紙（本人のコード・QR付き）を各担当者へ個別配布。共通マニュアルでは本番コードを公開しない。','結果・表彰で表彰項目と個人記録証の順位表示を別々に設定。証書テンプレート・主催名・発行者・印を設定。Canvaで背景を作る場合は文字配置ガイドPNGを用いる。動画QRを載せるならQR表示をオンにしてガイドを取得。']),
       sec('事前チェック',['概要の本番前チェック、同期、未送信、端末時刻補正を確認。全端末を更新し、次ページの練習を実施。現在大会のJSONバックアップを保存。'])],note:'新大会作成・初期化は本番データに影響する。実際の練習にはスタッフ練習モードを使用し、ダミーデータを本番に入れない。'},
     {title:'スタッフ練習モード（端末ごとの操作）',sub:'02 / リハーサル専用',sections:[
       sec('手順1　本部が練習ルームを1つ作る',['本番トップの下部「スタッフ練習モードを開く」を本部の1台だけで押す。別タブの「スタッフ練習モード」表示を確認する。初期状態には練習用チームが用意されている。','練習ルームのQRを各係に読み取ってもらう、または練習専用URLをコピーして送る。スタッフが各自で本番トップの練習ボタンを押すと別のルームになるので注意。']),
@@ -2462,7 +2535,7 @@ function manualDocument(detailed,cfg,legs,version,appUrl){
       sec('計測記録の照合・補正',['計測管理で確認待ちを確定または取消。生計測ログでチーム誤選択を修正、欠落は参考計測を照合して採用。正式通過の時刻修正はHH:MM:SS.mmmで入力。','結果・表彰と計測管理の発行前チェックに、速すぎる／遅すぎる候補、前後区間の異常、推定補正案が表示される。同じ選手の他区間、近い正常区間、距離を参考にする。','推定案は実測ではない。大会終了後に照合し「確認して推定補正案を採用」で承認。2区間合計・チーム総合は不変。推定補正の注記が証書にも入る。'])],note:'先に実走者を訂正すると、個人の比較記録を用いた補正案にも正しく反映される。公開済みの場合は訂正後に結果を確認し、証書を再発行。'},
     {title:'結果・表彰・記録証の発行',sub:'08 / 本部・記録担当',sections:[
       sec('正式結果と表彰候補',['結果・表彰でチーム正式順位・個人表彰候補を確認。表彰設定では表彰する賞を選択。個人賞は選手ごとの最速区間1本を使用し、全個人賞で1人1回のみ。同タイムは同順位。','性別・年齢区分の両方が有効な走者がカテゴリー別表彰対象。全体個人最速・チーム表彰は未設定でも対象。']),
-      sec('証書の発行',['個人記録証は複数区間でも1人1枚。発行ボタンの直前「個人記録証の順位表示」で区間順位・男女別順位・カテゴリー別順位をそれぞれ選択し保存。表彰項目とは別設定。','文面は未就学・小1～2、小3～4、小5～6、中学生、大人向けに調整。年代未設定は大人向け。児童生徒向けは読みやすい語句とふりがなを使用。','発行前タイムチェックを確認。必要に応じて正式結果・個人賞を公開し、表彰状、チーム記録賞、個人記録証を一括PDF・印刷。']),
+      sec('証書の発行',['個人記録証は複数区間でも1人1枚。発行ボタンの直前「個人記録証の順位表示」で区間順位・男女別順位・カテゴリー別順位をそれぞれ選択し保存。表彰項目とは別設定。','文面は未就学・小1～2、小3～4、小5～6、中学生、大人向けに調整。年代未設定は大人向け。児童生徒向けは読みやすい語句とふりがなを使用。','動画QRを載せる場合は、個人記録証の大会動画QRでオンにし、YouTubeの共有URLと説明文を入力。QRを確認し、文字入りプレビューで左下と発行者欄を確認。URLは共有データに保存せず、ログアウト・再読込で消える。','発行前タイムチェックを確認。必要に応じて正式結果・個人賞を公開し、表彰状、チーム記録賞、個人記録証を一括PDF・印刷。']),
       sec('最終保存',['計測記録Excel出力（総合・区間・個人最速・生計測・参考計測・修正情報・実走者訂正）と現在大会JSONバックアップを保存。全端末未送信0件を確認し、最終版を保管。'])],note:'公開前に誤記録・欠落・走者・表彰対象を確認。証書は印刷プレビューで用紙A4縦・余白・ヘッダーとフッターOFFを確認。個人情報は適切に管理する。'},
     {title:'補助機能・トラブル対応',sub:'09 / 本部・全係',sections:[
       sec('お知らせ・ファンラン',['お知らせタブから対象・表示種別・本文を設定し掲示板に投稿。参加者・閲覧者はお知らせ・速報・公開された正式結果を閲覧。下に引いて更新も可能。','駅伝の従来申込方式を使う場合は申込・参加者から承認・差戻し。くじ引き方式と重複しないようにする。ファンランは受付QRまたは当日受付から登録して参加済みとし、参加証・メダルを発行。']),
@@ -2834,6 +2907,9 @@ document.getElementById('saveTeamDetailBtnBottom')?.addEventListener('click',sav
 // Certificate settings / template controls
 RECORD_RANK_FIELDS.forEach(f=>document.getElementById(`recordRank-${f.key}`)?.addEventListener('change',editRecordRankSettings));
 document.getElementById('saveRecordRankSettingsBtn')?.addEventListener('click',saveRecordRankSettings);
+document.getElementById('recordVideoEnabled')?.addEventListener('change',editRecordVideoSettings);
+['recordVideoUrl','recordVideoCaption'].forEach(id=>document.getElementById(id)?.addEventListener('input',editRecordVideoSettings));
+document.getElementById('previewRecordVideoQrBtn')?.addEventListener('click',previewRecordVideoQr);
 const saveCertBtn=document.getElementById('saveCertificateSettingsBtn');
 if(saveCertBtn)saveCertBtn.addEventListener('click',()=>{saveCertificateConfig({organizerName:document.getElementById('certificateOrganizerName')?.value.trim()||'',issuerName:document.getElementById('certificateIssuerName')?.value.trim()||'大会実行委員長',sealMode:document.getElementById('certificateSealMode')?.value||'text',sealText:document.getElementById('certificateSealText')?.value.trim()||'大豊学園'});toast('証書設定を保存しました');});
 document.getElementById('certificateSealUpload')?.addEventListener('change',e=>{const f=e.target.files?.[0];if(f)uploadCertificateAsset('seal',f);e.target.value='';});
@@ -3007,7 +3083,7 @@ document.getElementById('resetBtn').addEventListener('click',async()=>{
   if(supabaseMode&&!supabaseConnected){toast('SupabaseがONLINEのときに初期化してください');return;}if(pendingQueue.length){toast('未送信データの同期完了後に初期化してください');return;}
   if(supabaseMode&&supabaseReady){const {error}=await sb.rpc('ekiden_prepare_new_event');if(error){console.error('ekiden_prepare_new_event failed',error);const msg=String(error.message||error.details||'').slice(0,120);toast(`端末セッションの整理に失敗しました${msg?`：${msg}`:''}`);return;}}privateTeamCodes={};
   if(!(await purgeCurrentEventRows())){toast('現在大会データの整理に失敗しました');return;}
-  const f=freshState(),keep={eventId:currentEventId(),eventYear:currentEventYear(),eventCreatedAt:state.meta?.eventCreatedAt||syncedNow()};
+  resetRecordVideoSettings();const f=freshState(),keep={eventId:currentEventId(),eventYear:currentEventYear(),eventCreatedAt:state.meta?.eventCreatedAt||syncedNow()};
   queueWrite('meta',{...f.meta,...keep,version:100});queueWrite('settings',f.settings);queueWrite('applications',{});queueWrite('participants',{});queueWrite('funRunEntries',{});queueWrite('teams',{});queueWrite('officialMeasurements',{});queueWrite('teamMeasurements',{});queueWrite('adoptions',{});queueWrite('overrides',{});queueWrite('locks',f.locks);queueWrite('notices',{});queueWrite('awards',f.awards);toast('現在大会を初期化しました');
 });
 // ---------- v1.1.12: offline-capable Excel record snapshot ----------

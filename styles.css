@@ -213,3 +213,15 @@ html.public-refresh-enabled{overscroll-behavior-y:contain}
 
 /* v1.1.23 actual runner review */
 .actual-team-selector{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:12px 0}.actual-team-selector label{display:grid;gap:5px;min-width:min(100%,260px);font-weight:700}.actual-runner-table{min-width:760px}.actual-runner-table select{min-width:220px;max-width:350px;width:100%}.actual-runner-table small.estimate-chip{display:block;width:max-content;margin-top:3px}.actual-new-runner{padding:12px;background:#f2f7fa;border:1px solid #d5e3eb;border-radius:12px;margin:12px 0}.actual-new-fields{display:grid;grid-template-columns:minmax(140px,1fr) minmax(95px,.5fr) minmax(140px,1fr) auto;gap:8px;margin:8px 0}.actual-new-runner small{color:#526579;font-size:.8rem}@media(max-width:700px){.actual-new-fields{grid-template-columns:1fr 1fr}.actual-new-fields input,.actual-new-fields button{grid-column:1/-1}}
+
+/* v1.1.24 optional, private-to-print-session video QR */
+.record-video-settings .record-video-toggle{display:flex;align-items:center;gap:8px;font-weight:800;color:#173e60;cursor:pointer}
+.record-video-toggle input[type=checkbox]{width:20px;height:20px;min-height:0;margin:0;accent-color:#167dc2;flex:none}
+#recordVideoFields[hidden],.record-video-preview[hidden]{display:none!important}
+#recordVideoFields{margin-top:12px}
+#recordVideoFields>label{display:block;font-weight:700;margin:12px 0 5px;color:#173e60}
+#recordVideoFields>input{display:block;width:100%;min-width:0;border:1px solid #bfd3e2;border-radius:9px;padding:10px 12px;background:white;color:#102a43;font-size:16px}
+.record-video-preview{margin-top:12px;display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px;background:#fff;border:1px solid #cbd9e5;border-radius:10px}
+.record-video-preview>img{width:126px;height:126px;padding:16px;background:#fff;box-sizing:border-box;image-rendering:pixelated}
+.record-video-preview>div{flex:1;min-width:140px;overflow-wrap:anywhere}
+.record-video-preview p{margin:5px 0}.record-video-preview small{display:block;margin-top:6px;color:#60788f}.record-video-preview a{color:#156ba7;text-decoration:underline}

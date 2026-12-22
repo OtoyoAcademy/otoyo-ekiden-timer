@@ -7,7 +7,7 @@
   <title>駅伝大会運営システム | Ekiden</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
-  <link rel="stylesheet" href="styles.css?v=1.1.23" />
+  <link rel="stylesheet" href="styles.css?v=1.1.24" />
   <style>
     /* v0.15.1: 区間距離は設定カード内で3列を保証。外部CSSキャッシュ時の保険も兼ねる */
     .leg-distance-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;}
@@ -96,7 +96,7 @@
           <span class="surface-line line-b"></span>
           <span class="surface-grid"></span>
         </div>
-        <p class="tech-note">v1.1.23 ・ GitHub Pages + Supabase</p>
+        <p class="tech-note">v1.1.24 ・ GitHub Pages + Supabase</p>
       </section>
 
       <!-- ENTRY -->
@@ -440,6 +440,20 @@
               <p class="hint">すべてオフにすると区間・距離・タイムのみを掲載します。性別または年代が未設定の選手は男女別・カテゴリー別の順位を掲載しません。表彰判定や公開結果・計測記録には影響しません。</p>
               <div class="action-row wrap"><button class="primary-btn" id="saveRecordRankSettingsBtn" type="button" disabled>順位表示設定を保存</button><span class="hint" role="status" id="recordRankSettingsStatus">保存済みの設定で発行されます</span></div>
             </fieldset>
+            <fieldset class="record-rank-settings record-video-settings">
+              <legend>個人記録証の大会動画QR</legend>
+              <label class="record-video-toggle"><input type="checkbox" id="recordVideoEnabled" /> 記録証に大会動画のQRコードを掲載する</label>
+              <div id="recordVideoFields" hidden>
+                <label for="recordVideoUrl">YouTube動画の共有URL</label>
+                <input id="recordVideoUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/…" maxlength="500" />
+                <label for="recordVideoCaption">記録証に掲載する説明文（50文字以内）</label>
+                <input id="recordVideoCaption" type="text" value="QRコードを読み取ると、大会当日の動画をご覧いただけます。" maxlength="50" autocomplete="off" />
+                <p class="hint">空欄の場合は標準の説明文を使用します。QRは左下、発行者・印は右下に配置されます。</p>
+                <div class="action-row wrap"><button class="secondary-btn" id="previewRecordVideoQrBtn" type="button">QRコードを確認</button><button class="secondary-btn" data-preview-cert="recordCertificate" type="button">記録証プレビュー</button></div>
+                <div id="recordVideoQrPreview" class="record-video-preview" hidden aria-live="polite"></div>
+              </div>
+              <p class="hint">設定はこの管理者画面での発行にのみ使用し、参加者向けデータ・バックアップには保存しません。ログアウト・ページ再読み込みでリセットされます。限定公開でもQRや動画URLを知っている人は閲覧できます。配布前に動画の公開範囲と読み取りをご確認ください。</p>
+            </fieldset>
             <div class="certificate-output-actions">
               <button class="primary-btn" id="printAwardCertificatesBtn" type="button">表彰状を一括PDF・印刷</button>
               <button class="secondary-btn" id="printTeamRecordCertificatesBtn" type="button">チーム記録賞を一括PDF・印刷</button>
@@ -754,6 +768,6 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script type="module" src="app.js?v=1.1.23"></script>
+  <script type="module" src="app.js?v=1.1.24"></script>
 </body>
 </html>
